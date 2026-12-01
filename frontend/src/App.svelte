@@ -91,7 +91,7 @@
     type LiveBroadcastWriter,
   } from "./lib/liveBroadcast";
   import { isTerminalTargetCurrent, utf8ByteLength, type TerminalInputEvent } from "./lib/terminalInput";
-  import { bracketedPasteEnd, finishPacedPaste, sendPacedPaste, writePasteWithTimeout, type PacedPasteProgress } from "./lib/terminalPaste";
+  import { sendPacedPaste, writePasteWithTimeout, type PacedPasteProgress } from "./lib/terminalPaste";
   import {
     connections,
     folders,
@@ -271,6 +271,7 @@
   let terminalPasteConfirmationDismiss: (() => void) | null = null;
   let terminalPasteWarningsDisabled = $state(false);
   let terminalPasteDelayMs = $state(0);
+  let terminalSendLinesEnabled = $state(false);
   let interfaceScale = $state(interfaceScaleDefault);
   // Menus can take focus before invoking zoom, so remember the last content area.
   let zoomTarget: "terminal" | "sidebar" = "terminal";
@@ -282,11 +283,9 @@
 
   interface ActivePaste {
     controller: AbortController;
-    bracketed: boolean;
     broadcastWriter: LiveBroadcastWriter | null;
     deferredBytes: number;
     pendingWrite?: Promise<void>;
-    bracketOpened?: boolean;
     retire: () => void;
     finished: Promise<void>;
   }
@@ -564,8 +563,7 @@
 
   async function pasteTerminalLines(
     processInstanceId: number,
-    input: string,
-    bracketed: boolean,
+    text: string,
     delayMs: number,
     controller: AbortController,
     progress: (value: PacedPasteProgress) => void,
@@ -582,20 +580,19 @@
     const targets = recipients.map((id) => {
       const { promise: retired, resolve: retire } = Promise.withResolvers<void>();
       const paste: ActivePaste = {
-        controller, bracketed, broadcastWriter: writer, deferredBytes: 0, retire, finished: Promise.resolve(),
+        controller, broadcastWriter: writer, deferredBytes: 0, retire, finished: Promise.resolve(),
       };
       activePastes.set(id, paste);
       return { id, paste, retired };
     });
 
     const sending = sendPacedPaste(
-      input, bracketed, delayMs, controller.signal,
-      async (line, opensBracket) => {
+      text, delayMs, controller.signal,
+      async (line) => {
         const trackWrite = (id: number, pending: Promise<void>) => {
           const paste = activePastes.get(id);
           if (paste === undefined) return;
           paste.pendingWrite = pending;
-          if (opensBracket) paste.bracketOpened = true;
         };
         if (writer !== null) {
           return writer.writePasteLine(line, controller.signal, trackWrite);
@@ -608,32 +605,13 @@
       progress,
     );
     for (const { id, paste, retired } of targets) {
-      const finish = () => Promise.race([
-        retired,
-        finishPacedPaste(paste.pendingWrite, async () => {
-          // This process may have exited while its write was pending.
-          if (paste.bracketOpened && activePastes.get(id) === paste) {
-            await Sessions.Write(id, bracketedPasteEnd);
-          }
-        }),
-      ]);
+      // A frontend timeout cannot cancel an issued PTY write.
+      const finish = () => Promise.race([retired, paste.pendingWrite?.catch(() => {})]);
       paste.finished = sending.then(finish, finish).finally(() => {
         if (activePastes.get(id) === paste) activePastes.delete(id);
       });
     }
-    // Report a timeout while each affected terminal keeps its input ordered.
-    const finishing = Promise.all(targets.map(({ paste }) => paste.finished));
-    void finishing.catch(() => {});
     await sending;
-    if (writer?.isStopped()) return;
-    try {
-      await writePasteWithTimeout(finishing, defaultLiveBroadcastWriteTimeoutMs);
-    } catch (error) {
-      if (writer !== null && writer === liveBroadcastWriter) {
-        stopLiveBroadcast(errorMessage(error));
-      }
-      throw error;
-    }
   }
 
   function updateTerminalProcess(session: AppSession, processInstanceId: number | null) {
@@ -660,20 +638,18 @@
       ? [...activePastes.values()].filter((paste) => paste.broadcastWriter === liveBroadcastWriter)
       : [];
     const paste = activePastes.get(event.processInstanceId) ?? broadcastPastes[0];
-    if (paste !== undefined && (event.mirrorToBroadcast || paste.bracketed)) {
-      if (event.mirrorToBroadcast) {
-        if (event.input !== "\x03") return; // Ctrl+C
-        paste.controller.abort();
-      }
-      // Send Ctrl+C and bracketed-paste replies after the pending paste writes.
+    if (paste !== undefined && event.mirrorToBroadcast) {
+      if (event.input !== "\x03") return; // Ctrl+C
+      paste.controller.abort();
+      // Send Ctrl+C after the pending paste writes.
       const bytes = utf8ByteLength(event.input);
       if (paste.deferredBytes + bytes <= maximumLiveBroadcastQueuedBytes) {
         paste.deferredBytes += bytes;
         const generation = liveBroadcastGeneration;
         const forward = () => {
-          if (!event.mirrorToBroadcast || generation === liveBroadcastGeneration) routeTerminalInput(event);
+          if (generation === liveBroadcastGeneration) routeTerminalInput(event);
         };
-        // Mirrored input must wait for every recipient whose paste is closing.
+        // Mirrored input must wait for every recipient whose writes are still pending.
         const finished = broadcastPastes.length === 0
           ? paste.finished
           : Promise.allSettled(broadcastPastes.map((target) => target.finished));
@@ -946,9 +922,14 @@
     persistPreference(preferenceKeys.sidebarCompact, String(compact));
   }
 
-  function setTerminalPasteDelay(delayMs: number) {
+  function rememberTerminalPasteDelay(delayMs: number) {
     terminalPasteDelayMs = normalizeTerminalPasteDelay(delayMs);
     persistPreference(preferenceKeys.terminalPasteDelayMs, String(terminalPasteDelayMs));
+  }
+
+  function setTerminalSendLinesEnabled(enabled: boolean) {
+    terminalSendLinesEnabled = enabled;
+    persistPreference(preferenceKeys.terminalSendLinesEnabled, String(enabled));
   }
 
   function setRightClickToPaste(enabled: boolean) {
@@ -1782,6 +1763,7 @@
       tilingMode = preferences.tilingMode;
       terminalPasteWarningsDisabled = preferences.terminalPasteWarningsDisabled;
       terminalPasteDelayMs = preferences.terminalPasteDelayMs;
+      terminalSendLinesEnabled = preferences.terminalSendLinesEnabled;
       rightClickToPaste = preferences.rightClickToPaste;
       copyOnSelection = preferences.copyOnSelection;
       checkUpdatesOnStartup = preferences.checkUpdatesOnStartup;
@@ -2366,6 +2348,8 @@
               getBroadcastPasteState={getLiveBroadcastPasteState}
               pasteWarningsDisabled={terminalPasteWarningsDisabled}
               pasteDelayMs={terminalPasteDelayMs}
+              sendLinesEnabled={terminalSendLinesEnabled}
+              onpastedelaychange={rememberTerminalPasteDelay}
               onpacedpaste={pasteTerminalLines}
               validatepaste={validateTerminalPaste}
               onpasteconfirmationchange={(confirming, dismiss) => handleTerminalPasteConfirmationChange(session.id, confirming, dismiss)}
@@ -2415,7 +2399,7 @@
       {terminalPasteWarningsDisabled}
       {sidebarWidth}
       {sidebarCompact}
-      {terminalPasteDelayMs}
+      {terminalSendLinesEnabled}
       {updateInfo}
       {updateStatus}
       {updateError}
@@ -2445,7 +2429,7 @@
       onterminalfontchange={setTerminalFontName}
       onterminalscrollbackchange={setTerminalScrollbackLines}
       oncompactchange={setSidebarCompact}
-      onpastedelaychange={setTerminalPasteDelay}
+      onsendlineschange={setTerminalSendLinesEnabled}
       onrightclickpastechange={setRightClickToPaste}
       oncopyselectionchange={setCopyOnSelection}
       onpastewarningschange={setTerminalPasteWarningsDisabled}

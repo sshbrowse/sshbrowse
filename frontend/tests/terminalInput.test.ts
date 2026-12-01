@@ -3,7 +3,6 @@ import test from "node:test";
 
 import {
   boundedPreview,
-  classifyTerminalPaste,
   formatDroppedPaths,
   handleMacTerminalEditing,
   handleShiftEnter,
@@ -178,20 +177,11 @@ test("gates macOS editing on platform, composition, and exact modifiers", () => 
   }
 });
 
-test("classifies short single-line terminal pastes as immediate", () => {
-  assert.equal(terminalPasteRequiresConfirmation("docker ps"), false);
-  assert.deepEqual(classifyTerminalPaste("docker ps"), {
-    lineCount: 1,
-    byteCount: 9,
-    preview: "docker ps",
-    requiresConfirmation: false,
-  });
-});
-
 test("requires confirmation for multiline terminal pastes", () => {
-  assert.equal(terminalPasteRequiresConfirmation("sudo dnf update\nsudo systemctl restart nginx"), true);
-  assert.equal(terminalPasteRequiresConfirmation("sudo dnf update\r\nsudo systemctl restart nginx"), true);
-  assert.equal(classifyTerminalPaste("é".repeat(5000)).requiresConfirmation, false);
+  assert.equal(terminalPasteRequiresConfirmation("docker ps"), false);
+  assert.equal(terminalPasteRequiresConfirmation("é".repeat(5000)), false);
+  assert.equal(terminalPasteRequiresConfirmation("echo one\necho two"), true);
+  assert.equal(terminalPasteRequiresConfirmation("echo one\r\necho two"), true);
 });
 
 test("counts mixed terminal line endings without changing their meaning", () => {

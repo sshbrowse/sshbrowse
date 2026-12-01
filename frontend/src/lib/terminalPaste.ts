@@ -1,6 +1,3 @@
-export const bracketedPasteStart = "\x1b[200~";
-export const bracketedPasteEnd = "\x1b[201~";
-
 export interface PacedPasteProgress {
   sent: number;
   total: number;
@@ -19,49 +16,30 @@ function waitBetweenLines(delayMs: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-// xterm normalizes pasted line breaks to CR. Keep each CR with its preceding
-// line, including blank lines, and don't count an empty line after a final CR.
 export async function sendPacedPaste(
-  input: string,
-  bracketed: boolean,
+  text: string,
   delayMs: number,
   signal: AbortSignal,
-  write: (line: string, opensBracket: boolean) => Promise<boolean>,
+  write: (line: string) => Promise<boolean>,
   progress: (value: PacedPasteProgress) => void,
 ): Promise<void> {
-  const text = bracketed ? input.slice(bracketedPasteStart.length, -bracketedPasteEnd.length) : input;
-  let total = text.endsWith("\r") ? 0 : 1;
-  for (const _ of text.matchAll(/\r/g)) total++;
+  const normalized = text.replace(/\r?\n/g, "\r");
+  // Explicitly submit the final line even if the clipboard omitted its newline.
+  const input = normalized && !normalized.endsWith("\r") ? normalized + "\r" : normalized;
+  let total = 0;
+  for (const _ of input.matchAll(/\r/g)) total++;
   progress({ sent: 0, total });
 
   let sent = 0;
   let offset = 0;
-  while (!signal.aborted && offset < text.length) {
-    const newline = text.indexOf("\r", offset);
-    const end = newline < 0 ? text.length : newline + 1;
-    const opensBracket = bracketed && offset === 0;
-    const line = (opensBracket ? bracketedPasteStart : "") + text.slice(offset, end);
-    if (!await write(line, opensBracket)) break;
+  while (!signal.aborted && offset < input.length) {
+    const end = input.indexOf("\r", offset) + 1;
+    if (!await write(input.slice(offset, end))) break;
     offset = end;
     progress({ sent: ++sent, total });
-    if (!signal.aborted && offset < text.length) {
+    if (!signal.aborted && offset < input.length) {
       await waitBetweenLines(delayMs, signal);
     }
-  }
-}
-
-// A frontend timeout doesn't cancel a PTY write. Wait for each last issued
-// write before sending its closing bracket or releasing its input gate.
-export async function finishPacedPaste(
-  pending: Promise<void> | undefined,
-  closeBracket: () => Promise<void>,
-): Promise<void> {
-  // A failed write may still have written all or part of the opening bracket.
-  await pending?.catch(() => {});
-  try {
-    await closeBracket();
-  } catch {
-    throw new Error("Could not close the bracketed paste.");
   }
 }
 

@@ -31,6 +31,7 @@ test("capture exports effective preferences and excludes unknown keys", () => {
     [preferenceKeys.sidebarVisible]: "false",
     [preferenceKeys.sidebarCompact]: "true",
     [preferenceKeys.terminalPasteDelayMs]: "100",
+    [preferenceKeys.terminalSendLinesEnabled]: "true",
     [preferenceKeys.collapsedFolders]: JSON.stringify(["prod", "dev"]),
     [preferenceKeys.interfaceScale]: "1.26",
     "sshbrowse.future.setting": "future",
@@ -39,6 +40,7 @@ test("capture exports effective preferences and excludes unknown keys", () => {
   const result = captureBackupPreferences(source);
   assert.equal(result[preferenceKeys.sidebarCompact], "true");
   assert.equal(result[preferenceKeys.terminalPasteDelayMs], "100");
+  assert.equal(result[preferenceKeys.terminalSendLinesEnabled], "true");
   assert.equal(result[preferenceKeys.sidebarWidth], "360");
   assert.equal(result[preferenceKeys.sidebarVisible], "false");
   assert.equal(result[preferenceKeys.collapsedFolders], '["dev","prod"]');
@@ -180,6 +182,7 @@ test("custom colors round-trip and old complete backups receive a default palett
     [preferenceKeys.customPalette]: _palette,
     [preferenceKeys.sidebarCompact]: _compact,
     [preferenceKeys.terminalPasteDelayMs]: _delay,
+    [preferenceKeys.terminalSendLinesEnabled]: _sendLines,
     ...legacy
   } = current;
   assert.deepEqual(validateBackupPreferences(legacy), current);

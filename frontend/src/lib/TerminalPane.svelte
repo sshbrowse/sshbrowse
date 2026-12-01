@@ -68,7 +68,6 @@
   import { defaultCustomPalette, type CustomPalette } from "./customPalette";
   import { terminalFontFamilyFor, terminalMinimumContrastRatio, terminalThemeFor, type TerminalColors, type TerminalFontName, type ThemeName } from "./appearance";
   import {
-    classifyTerminalPaste,
     formatDroppedPaths,
     handleMacTerminalEditing,
     handleShiftEnter,
@@ -86,7 +85,7 @@
   import { canApplyLoggingResult, type SessionRecordingControl } from "./sessionLogging";
   import { errorMessage } from "./errors";
   import { normalizeTerminalScrollback } from "./storage";
-  import { bracketedPasteEnd, type PacedPasteProgress } from "./terminalPaste";
+  import type { PacedPasteProgress } from "./terminalPaste";
   import {
     terminalSearchCommandFor,
     TerminalSearchSession,
@@ -123,6 +122,8 @@
     getBroadcastPasteState,
     pasteWarningsDisabled,
     pasteDelayMs,
+    sendLinesEnabled,
+    onpastedelaychange,
     onpacedpaste,
     validatepaste,
     onpasteconfirmationchange,
@@ -158,10 +159,11 @@
     getBroadcastPasteState: () => LiveBroadcastPasteState;
     pasteWarningsDisabled: boolean;
     pasteDelayMs: number;
+    sendLinesEnabled: boolean;
+    onpastedelaychange: (delayMs: number) => void;
     onpacedpaste: (
       processId: number,
-      input: string,
-      bracketed: boolean,
+      text: string,
       delayMs: number,
       controller: AbortController,
       progress: (value: PacedPasteProgress) => void,
@@ -202,6 +204,7 @@
   let loggingRevision = 0;
   let disposed = false;
   let status = $state<SessionStatus>("connecting");
+  let canSendLines = $derived(sendLinesEnabled && status === "live" && processInstanceId !== null);
   let exitCode = $state<number | null>(null);
   let fontSize = $state(14);
   // Per-pane shortcuts pin the size until reset; global changes update unpinned panes.
@@ -217,7 +220,6 @@
   let dropTargetId = $derived(processInstanceId === null ? undefined : `terminal-drop-${processInstanceId}`);
   let dropError = $state("");
   let pasteError = $state("");
-  let capturePaste: ((input: string) => void) | null = null;
   let pasteController = $state<AbortController | null>(null);
   let pasteProgress = $state<PacedPasteProgress | null>(null);
   let pasteConfirmation = $state<{
@@ -392,8 +394,9 @@
       pasteError = "A paste is already running.";
       return;
     }
-    if (pasteWarningsDisabled || !classifyTerminalPaste(text).requiresConfirmation) {
-      sendTerminalPaste(text);
+    if (!terminalPasteRequiresConfirmation(text) || (pasteWarningsDisabled && !canSendLines)) {
+      pasteError = "";
+      terminal.paste(text);
       return;
     }
     pasteError = "";
@@ -404,10 +407,10 @@
       broadcastRecipientCount: targetBroadcastState.recipientCount,
       text,
     };
-    onpasteconfirmationchange(true, () => finishPasteConfirmation(null, false));
+    onpasteconfirmationchange(true, () => finishPasteConfirmation(null, false, null));
   }
 
-  function finishPasteConfirmation(text: string | null, disableWarnings: boolean) {
+  function finishPasteConfirmation(text: string | null, disableWarnings: boolean, delayMs: number | null) {
     const request = pasteConfirmation;
     pasteConfirmation = null;
     onpasteconfirmationchange(false);
@@ -428,41 +431,22 @@
       pasteError = broadcastValidationError;
       return;
     }
-    if (disableWarnings) {
-      onpastewarningschange(true);
+    if (delayMs === null) {
+      if (disableWarnings) onpastewarningschange(true);
+      terminal.paste(text);
+      return;
     }
-    sendTerminalPaste(text);
+    const id = request.processInstanceId;
+    if (id === null || status !== "live" || !sendLinesEnabled) return;
+    onpastedelaychange(delayMs);
+    startPacedPaste(id, text, delayMs);
   }
 
-  function sendTerminalPaste(text: string) {
-    const id = processInstanceId;
-    const delayMs = pasteDelayMs;
+  function startPacedPaste(id: number, text: string, delayMs: number) {
     pasteError = "";
-    if (delayMs === 0 || !terminalPasteRequiresConfirmation(text) || id === null || status !== "live") {
-      terminal.paste(text);
-      return;
-    }
-
-    const bracketed = terminal.modes.bracketedPasteMode;
-    let input = "";
-    // Capture this one synchronous xterm paste so it still does newline
-    // normalization and applies bracketed paste exactly once.
-    capturePaste = (data) => { input = data; };
-    try {
-      terminal.paste(text);
-    } finally {
-      capturePaste = null;
-    }
-    const newline = input.indexOf("\r");
-    const contentEnd = input.length - (bracketed ? bracketedPasteEnd.length : 0);
-    if (newline < 0 || newline === contentEnd - 1) {
-      routeTerminalData(input);
-      return;
-    }
-
     const controller = new AbortController();
     pasteController = controller;
-    void onpacedpaste(id, input, bracketed, delayMs, controller, (progress) => {
+    void onpacedpaste(id, text, delayMs, controller, (progress) => {
       if (!disposed) pasteProgress = progress;
     }).catch((error) => {
       if (!disposed && processInstanceId === id) {
@@ -935,10 +919,7 @@
       },
     );
 
-    terminal.onData((input) => {
-      if (capturePaste !== null) capturePaste(input);
-      else routeTerminalData(input);
-    });
+    terminal.onData(routeTerminalData);
     terminal.onSelectionChange(() => {
       if (copyOnSelection && !terminal.searchSelectionCopy.active) {
         copyTerminalSelection();
@@ -1165,6 +1146,7 @@
     text={pasteConfirmation.text}
     sessionLabel={sessionLabel}
     recipientCount={pasteConfirmation.broadcastRecipientCount}
+    initialDelayMs={canSendLines ? pasteDelayMs || 100 : null}
     onclose={finishPasteConfirmation}
   />
 {/if}
