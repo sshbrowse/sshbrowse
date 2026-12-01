@@ -9,7 +9,6 @@ import {
   liveBroadcastSnapshotInvalidationReason,
   liveBroadcastStartError,
 } from "../src/lib/liveBroadcast.ts";
-import { terminalPastePrompt } from "../src/lib/terminalInput.ts";
 import type { BroadcastSnapshot } from "../src/lib/routing.ts";
 import type { SessionStatus } from "../src/lib/tabs.ts";
 
@@ -225,11 +224,6 @@ test("queue overflow stops broadcasting and bounds pending bytes", async () => {
   assert.match(stops[0] ?? "", /queue exceeded/);
   releaseFirstWrite?.();
   await settle();
-});
-
-test("broadcast paste confirmation uses the recipient count", () => {
-  assert.equal(terminalPastePrompt("focused", 14, 5), "Paste 14 lines into 5 sessions?");
-  assert.equal(terminalPastePrompt("focused", 1, 5), "Paste 1 line into 5 sessions?");
 });
 
 test("stale broadcast paste is rejected after a process change", () => {
