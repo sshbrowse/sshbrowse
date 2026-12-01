@@ -16,6 +16,7 @@ const transferableKeys = [
   preferenceKeys.collapsedFolders,
   preferenceKeys.terminalPasteWarningsDisabled,
   preferenceKeys.terminalPasteDelayMs,
+  preferenceKeys.terminalSendLinesEnabled,
   preferenceKeys.themeName,
   preferenceKeys.customPalette,
   preferenceKeys.terminalColors,
@@ -60,6 +61,7 @@ function canonicalPreferences(preferences: ReturnType<typeof loadPreferences>): 
     [preferenceKeys.collapsedFolders]: JSON.stringify(Object.keys(preferences.collapsedFolders).sort()),
     [preferenceKeys.terminalPasteWarningsDisabled]: String(preferences.terminalPasteWarningsDisabled),
     [preferenceKeys.terminalPasteDelayMs]: String(preferences.terminalPasteDelayMs),
+    [preferenceKeys.terminalSendLinesEnabled]: String(preferences.terminalSendLinesEnabled),
     [preferenceKeys.themeName]: preferences.themeName,
     [preferenceKeys.customPalette]: JSON.stringify(preferences.customPalette),
     [preferenceKeys.terminalColors]: preferences.terminalColors,
@@ -110,6 +112,7 @@ function isValidPreferenceValue(key: string, value: string): boolean {
     case preferenceKeys.copyOnSelection:
     case preferenceKeys.checkUpdatesOnStartup:
     case preferenceKeys.terminalPasteWarningsDisabled:
+    case preferenceKeys.terminalSendLinesEnabled:
       return value === "true" || value === "false";
     case preferenceKeys.terminalPasteDelayMs:
       return validInteger(value, 0, terminalPasteDelayMaximumMs);
@@ -168,6 +171,7 @@ export function validateBackupPreferences(input: unknown): BackupPreferenceMap {
   }
   preferences[preferenceKeys.sidebarCompact] ??= "false";
   preferences[preferenceKeys.terminalPasteDelayMs] ??= "0";
+  preferences[preferenceKeys.terminalSendLinesEnabled] ??= "false";
   for (const key of transferableKeys) {
     if (!Object.hasOwn(preferences, key)) {
       throw new Error(`Backup preference ${key} is missing.`);

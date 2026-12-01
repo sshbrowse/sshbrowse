@@ -17,7 +17,6 @@ export type TerminalKeyEvent = Pick<
 
 export type TerminalPathSyntax = "shell" | "sftp" | "powershell";
 export const maximumDroppedPathBytes = 16 * 1024;
-export const maximumTerminalPastePreviewCharacters = 240;
 
 export interface TerminalInputEvent {
   sessionId: number;
@@ -36,13 +35,6 @@ export interface TerminalInputSegment {
 export interface TerminalProcessTarget {
   sessionId: number;
   processInstanceId: number | null;
-}
-
-export interface TerminalPasteInfo {
-  lineCount: number;
-  byteCount: number;
-  preview: string;
-  requiresConfirmation: boolean;
 }
 
 export function utf8ByteLength(value: string): number {
@@ -173,22 +165,6 @@ export function boundedPreview(value: string, maximumCharacters: number): string
 
 export function terminalPasteRequiresConfirmation(value: string): boolean {
   return /[\r\n]/.test(value);
-}
-
-export function classifyTerminalPaste(value: string): TerminalPasteInfo {
-  return {
-    lineCount: logicalLineCount(value),
-    byteCount: utf8ByteLength(value),
-    preview: boundedPreview(value, maximumTerminalPastePreviewCharacters),
-    requiresConfirmation: terminalPasteRequiresConfirmation(value),
-  };
-}
-
-export function terminalPastePrompt(sessionLabel: string, lineCount: number, recipientCount: number | null): string {
-  if (recipientCount === null) {
-    return `Paste into ${sessionLabel}?`;
-  }
-  return `Paste ${lineCount} line${lineCount === 1 ? "" : "s"} into ${recipientCount} sessions?`;
 }
 
 export function isTerminalTargetCurrent(

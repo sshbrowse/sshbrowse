@@ -79,7 +79,7 @@ for (const [action, reason] of [
 test("paced paste drops keystrokes and sends Ctrl+C after cleanup", async () => {
   const controller = new AbortController();
   const { promise: finished, resolve } = Promise.withResolvers<void>();
-  const activePastes = new Map([[101, { controller, bracketed: true, deferredBytes: 0, finished }]]);
+  const activePastes = new Map([[101, { controller, deferredBytes: 0, finished }]]);
   const writes: string[] = [];
   const context = vm.createContext({
     sessions, activePastes, liveBroadcast: null, liveBroadcastWriter: null, liveBroadcastGeneration: 0,
@@ -97,7 +97,7 @@ test("paced paste drops keystrokes and sends Ctrl+C after cleanup", async () => 
   assert.equal(controller.signal.aborted, false);
   route("\x03", true);
   assert.equal(controller.signal.aborted, true);
-  assert.deepEqual(writes, []);
+  assert.deepEqual(writes, ["\x1b[1;1R"]);
 
   activePastes.delete(101);
   resolve();

@@ -19,6 +19,7 @@ export const preferenceKeys = {
   collapsedFolders: "sshbrowse.sidebar.collapsed",
   terminalPasteWarningsDisabled: "sshbrowse.terminal.pasteWarningsDisabled",
   terminalPasteDelayMs: "sshbrowse.terminal.pasteDelayMs",
+  terminalSendLinesEnabled: "sshbrowse.terminal.sendLinesEnabled",
   themeName: "sshbrowse.appearance.theme",
   customPalette: "sshbrowse.appearance.customPalette",
   terminalColors: "sshbrowse.appearance.terminalColors",
@@ -54,6 +55,7 @@ export interface Preferences {
   collapsedFolders: Record<string, boolean>;
   terminalPasteWarningsDisabled: boolean;
   terminalPasteDelayMs: number;
+  terminalSendLinesEnabled: boolean;
   themeName: ThemeName;
   customPalette: CustomPalette;
   terminalColors: TerminalColors;
@@ -175,6 +177,7 @@ export function loadPreferences(storage: PreferenceStorage): Preferences {
     collapsedFolders: readCollapsedFolders(storage),
     terminalPasteWarningsDisabled: readBoolean(storage, preferenceKeys.terminalPasteWarningsDisabled, false),
     terminalPasteDelayMs: normalizeTerminalPasteDelay(Number(readValue(storage, preferenceKeys.terminalPasteDelayMs))),
+    terminalSendLinesEnabled: readBoolean(storage, preferenceKeys.terminalSendLinesEnabled, false),
     themeName: readThemeName(storage),
     customPalette: parseCustomPalette(readValue(storage, preferenceKeys.customPalette)),
     terminalColors: readTerminalColors(storage),

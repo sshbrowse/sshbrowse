@@ -10,7 +10,7 @@
   import { customThemeStyle, defaultCustomPalette, isHexColor, type CustomPalette } from "./customPalette";
   import type { TerminalColors, TerminalFontName, ThemeName } from "./appearance";
   import type { UpdateInfo } from "./menuEvents";
-  import { terminalPasteDelayMaximumMs, terminalScrollbackMinimum, terminalScrollbackMaximum, type UiSize } from "./storage";
+  import { terminalScrollbackMinimum, terminalScrollbackMaximum, type UiSize } from "./storage";
   import { canCheckForUpdates } from "./updates";
 
   let {
@@ -31,7 +31,7 @@
     terminalScrollbackLines,
     sidebarWidth,
     sidebarCompact,
-    terminalPasteDelayMs,
+    terminalSendLinesEnabled,
     updateInfo,
     updateStatus,
     updateError,
@@ -65,7 +65,7 @@
     onpastewarningschange,
     onterminalscrollbackchange,
     oncompactchange,
-    onpastedelaychange,
+    onsendlineschange,
     onclose,
   }: {
     sessionsOpen: boolean;
@@ -85,7 +85,7 @@
     terminalScrollbackLines: number;
     sidebarWidth: number;
     sidebarCompact: boolean;
-    terminalPasteDelayMs: number;
+    terminalSendLinesEnabled: boolean;
     updateInfo: UpdateInfo | null;
     updateStatus: string;
     updateError: boolean;
@@ -119,7 +119,7 @@
     onpastewarningschange: (disabled: boolean) => void;
     onterminalscrollbackchange: (lines: number) => void;
     oncompactchange: (compact: boolean) => void;
-    onpastedelaychange: (delayMs: number) => void;
+    onsendlineschange: (enabled: boolean) => void;
     onclose: () => void;
   } = $props();
 
@@ -156,14 +156,9 @@
   let pageContent: HTMLElement;
   // Apply explicitly: lowering the live limit discards retained terminal output.
   let scrollbackDraft = $state<number | undefined>(undefined);
-  let pasteDelayDraft = $state<number | undefined>(undefined);
 
   $effect(() => {
     scrollbackDraft = terminalScrollbackLines;
-  });
-
-  $effect(() => {
-    pasteDelayDraft = terminalPasteDelayMs;
   });
 
   onMount(() => {
@@ -180,13 +175,6 @@
   function selectSection(section: Section) {
     selectedSection = section;
     pageContent.scrollTop = 0;
-  }
-
-  function applyPasteDelay(event: SubmitEvent) {
-    event.preventDefault();
-    if (pasteDelayDraft !== undefined) {
-      onpastedelaychange(pasteDelayDraft);
-    }
   }
 
   function applyScrollback(event: SubmitEvent) {
@@ -424,27 +412,12 @@
                   <button class="switch" type="button" role="switch" aria-label="Right-click to paste" aria-checked={rightClickToPaste} onclick={() => onrightclickpastechange(!rightClickToPaste)}><span></span></button>
                 </div>
                 <div class="setting-row">
-                  <div>
-                    <label for="terminal-paste-delay"><strong>Paste delay (ms)</strong></label>
-                    <span id="paste-delay-description">Between pasted lines. 0 turns it off.</span>
-                  </div>
-                  <form class="number-control" onsubmit={applyPasteDelay}>
-                    <input
-                      id="terminal-paste-delay"
-                      type="number"
-                      min="0"
-                      max={terminalPasteDelayMaximumMs}
-                      step="1"
-                      required
-                      aria-describedby="paste-delay-description"
-                      bind:value={pasteDelayDraft}
-                    />
-                    <button class="update-button" type="submit" disabled={pasteDelayDraft === undefined || pasteDelayDraft === terminalPasteDelayMs}>Apply</button>
-                  </form>
+                  <div><strong>Send lines with delay</strong></div>
+                  <button class="switch" type="button" role="switch" aria-label="Send lines with delay" aria-checked={terminalSendLinesEnabled} onclick={() => onsendlineschange(!terminalSendLinesEnabled)}><span></span></button>
                 </div>
                 <div class="setting-row">
                   <div><strong>Warn before pasting multiple lines</strong></div>
-                  <button class="switch" type="button" role="switch" aria-label="Warn before pasting multiple lines" aria-checked={!terminalPasteWarningsDisabled} onclick={() => onpastewarningschange(!terminalPasteWarningsDisabled)}><span></span></button>
+                  <button class="switch" type="button" role="switch" aria-label="Warn before pasting multiple lines" aria-checked={terminalSendLinesEnabled || !terminalPasteWarningsDisabled} disabled={terminalSendLinesEnabled} onclick={() => onpastewarningschange(!terminalPasteWarningsDisabled)}><span></span></button>
                 </div>
               </div>
             </section>
@@ -665,6 +638,7 @@
   .switch span { width: 20px; height: 20px; border-radius: 50%; background: var(--text-secondary); transition: transform 120ms ease; }
   .switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
   .switch[aria-checked="true"] span { background: var(--accent-foreground); transform: translateX(18px); }
+  .switch:disabled { opacity: 0.5; }
   @media (prefers-reduced-motion: reduce) {
     .switch span { transition: none; }
   }
