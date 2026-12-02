@@ -8,6 +8,7 @@
   import Terminal from "@lucide/svelte/icons/terminal";
   import X from "@lucide/svelte/icons/x";
   import { customThemeStyle, defaultCustomPalette, isHexColor, type CustomPalette } from "./customPalette";
+  import { errorMessage } from "./errors";
   import type { TerminalColors, TerminalFontName, ThemeName } from "./appearance";
   import type { UpdateInfo } from "./menuEvents";
   import { terminalScrollbackMinimum, terminalScrollbackMaximum, type UiSize } from "./storage";
@@ -32,6 +33,8 @@
     sidebarWidth,
     sidebarCompact,
     terminalSendLinesEnabled,
+    sftpExecutable,
+    onsftpexecutablechange,
     updateInfo,
     updateStatus,
     updateError,
@@ -86,6 +89,8 @@
     sidebarWidth: number;
     sidebarCompact: boolean;
     terminalSendLinesEnabled: boolean;
+    sftpExecutable: string | null;
+    onsftpexecutablechange: (executable: string) => Promise<void>;
     updateInfo: UpdateInfo | null;
     updateStatus: string;
     updateError: boolean;
@@ -156,9 +161,16 @@
   let pageContent: HTMLElement;
   // Apply explicitly: lowering the live limit discards retained terminal output.
   let scrollbackDraft = $state<number | undefined>(undefined);
+  let sftpExecutableDraft = $state("");
+  let sftpExecutableBusy = $state(false);
+  let sftpExecutableError = $state("");
 
   $effect(() => {
     scrollbackDraft = terminalScrollbackLines;
+  });
+
+  $effect(() => {
+    sftpExecutableDraft = sftpExecutable ?? "";
   });
 
   onMount(() => {
@@ -175,6 +187,21 @@
   function selectSection(section: Section) {
     selectedSection = section;
     pageContent.scrollTop = 0;
+  }
+
+  async function applySFTPExecutable(event: SubmitEvent) {
+    event.preventDefault();
+    const executable = sftpExecutableDraft.trim();
+    if (sftpExecutableBusy || executable === sftpExecutable) return;
+    sftpExecutableBusy = true;
+    sftpExecutableError = "";
+    try {
+      await onsftpexecutablechange(executable);
+    } catch (error) {
+      sftpExecutableError = errorMessage(error);
+    } finally {
+      sftpExecutableBusy = false;
+    }
   }
 
   function applyScrollback(event: SubmitEvent) {
@@ -422,6 +449,38 @@
               </div>
             </section>
           {/if}
+          {#if selectedSection === "terminal" && sftpExecutable !== null}
+            <section aria-labelledby="sftp-heading">
+              <div class="section-heading">
+                <h2 id="sftp-heading">SFTP</h2>
+              </div>
+              <div class="setting-group">
+                <div class="setting-row">
+                  <div>
+                    <label for="sftp-executable"><strong>OpenSSH executable</strong></label>
+                    <span id="sftp-executable-description">Leave blank to use Apple's client.</span>
+                  </div>
+                  <form class="path-control" onsubmit={applySFTPExecutable}>
+                    <input
+                      id="sftp-executable"
+                      type="text"
+                      placeholder="/usr/bin/sftp"
+                      spellcheck="false"
+                      aria-describedby="sftp-executable-description"
+                      aria-invalid={Boolean(sftpExecutableError)}
+                      disabled={sftpExecutableBusy}
+                      bind:value={sftpExecutableDraft}
+                      oninput={() => { sftpExecutableError = ""; }}
+                    />
+                    <button class="update-button" type="submit" disabled={sftpExecutableBusy || sftpExecutableDraft.trim() === sftpExecutable}>Apply</button>
+                  </form>
+                </div>
+              </div>
+              {#if sftpExecutableError}
+                <p class="setting-status error" role="alert">{sftpExecutableError}</p>
+              {/if}
+            </section>
+          {/if}
           {#if selectedSection === "terminal"}
             <section aria-labelledby="logging-heading">
               <div class="section-heading">
@@ -431,7 +490,7 @@
               <div class="setting-group">
                 <div class="setting-row">
                   <div><strong>Log folder</strong><span>Organized by day</span></div>
-                  <div class="directory-picker">
+                  <div class="path-control">
                     <input aria-label="Log folder" class="technical" value={loggingDirectory} title={loggingDirectory} readonly />
                     <button class="update-button" type="button" disabled={loggingSettingsLoading || !loggingSettingsReady || loggingSettingsBusy} onclick={onchooseloggingdirectory}>
                       {loggingSettingsBusy ? "Saving…" : "Choose…"}
@@ -440,16 +499,16 @@
                 </div>
               </div>
               {#if loggingSettingsError}
-                <p class="logging-settings-status error" role="alert">{loggingSettingsError}</p>
+                <p class="setting-status error" role="alert">{loggingSettingsError}</p>
                 {#if !loggingSettingsReady}
                   <div class="logging-settings-actions">
                     <button class="update-button" type="button" disabled={loggingSettingsLoading} onclick={onreloadloggingsettings}>Retry loading settings</button>
                   </div>
                 {/if}
               {:else if loggingSettingsLoading}
-                <p class="logging-settings-status" role="status">Loading logging settings…</p>
+                <p class="setting-status" role="status">Loading logging settings…</p>
               {:else if loggingSettingsStatus}
-                <p class="logging-settings-status" role="status">{loggingSettingsStatus}</p>
+                <p class="setting-status" role="status">{loggingSettingsStatus}</p>
               {/if}
             </section>
           {/if}
@@ -606,10 +665,11 @@
     color: var(--text-primary);
     font: inherit;
   }
-  .directory-picker { display: flex; flex: 1 1 340px; align-items: center; gap: 8px; min-width: 0; }
-  .directory-picker input { flex: 1; min-width: 0; min-height: 38px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--input-surface); color: var(--text-secondary); font: var(--ui-font-small) ui-monospace, "SF Mono", Menlo, monospace; }
-  .logging-settings-status { margin: 12px 0 0; color: var(--text-secondary); font-size: var(--ui-font-small); }
-  .logging-settings-status.error { color: var(--status-error); }
+  .path-control { display: flex; flex: 1 1 340px; align-items: center; gap: 8px; min-width: 0; }
+  .path-control input { flex: 1; min-width: 0; min-height: 38px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--input-surface); color: var(--text-primary); font: var(--ui-font-small) ui-monospace, "SF Mono", Menlo, monospace; }
+  .path-control input[readonly] { color: var(--text-secondary); }
+  .setting-status { margin: 12px 0 0; color: var(--text-secondary); font-size: var(--ui-font-small); overflow-wrap: anywhere; }
+  .setting-status.error { color: var(--status-error); }
   .logging-settings-actions { display: flex; justify-content: flex-end; margin-top: 14px; }
   .stepper button { min-width: 34px; font-size: 20px; }
   .stepper button:disabled { opacity: .45; }
@@ -645,7 +705,7 @@
   @media (max-width: 920px) {
     .setting-row { align-items: flex-start; flex-direction: column; gap: 9px; }
     .setting-row > div:first-child { flex: none; width: 100%; }
-    .directory-picker { flex: none; width: 100%; }
+    .path-control { flex: none; width: 100%; }
   }
   @media (max-width: 700px) {
     .nav-heading { padding: 16px 12px; }
