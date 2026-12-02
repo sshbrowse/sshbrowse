@@ -34,6 +34,7 @@ test("capture exports effective preferences and excludes unknown keys", () => {
     [preferenceKeys.terminalSendLinesEnabled]: "true",
     [preferenceKeys.collapsedFolders]: JSON.stringify(["prod", "dev"]),
     [preferenceKeys.interfaceScale]: "1.26",
+    [preferenceKeys.sftpExecutable]: "/opt/homebrew/opt/openssh/bin/sftp",
     "sshbrowse.future.setting": "future",
   });
 
@@ -45,6 +46,7 @@ test("capture exports effective preferences and excludes unknown keys", () => {
   assert.equal(result[preferenceKeys.sidebarVisible], "false");
   assert.equal(result[preferenceKeys.collapsedFolders], '["dev","prod"]');
   assert.equal(result[preferenceKeys.interfaceScale], "1.3");
+  assert.equal(result[preferenceKeys.sftpExecutable], undefined);
   assert.equal(result["sshbrowse.future.setting"], undefined);
   assert.equal(result[preferenceKeys.themeName], "classic");
 });

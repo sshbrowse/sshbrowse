@@ -1,4 +1,5 @@
 import type { ShortcutPlatform } from "./shortcuts";
+import type { SessionCommand } from "./tabs";
 
 export type TerminalKeyEvent = Pick<
   KeyboardEvent,
@@ -224,11 +225,11 @@ export function handleShiftEnter(
 
 // Local Command+Arrow sends xterm Home/End so shells and full-screen programs
 // receive keys instead of bytes tied to one editing keymap. Remote sessions
-// retain their existing bytes. Word editing stays as Meta input.
+// retain their existing bytes.
 export function macTerminalEditingInputFor(
   event: TerminalKeyEvent,
   platform: ShortcutPlatform,
-  localShell: boolean,
+  program: "shell" | SessionCommand,
 ): string | null {
   if (
     platform !== "mac" ||
@@ -244,9 +245,9 @@ export function macTerminalEditingInputFor(
   if (event.metaKey && !event.altKey) {
     switch (event.key) {
       case "ArrowLeft":
-        return localShell ? "\x1bOH" : "\x01";
+        return program === "shell" ? "\x1bOH" : "\x01";
       case "ArrowRight":
-        return localShell ? "\x1bOF" : "\x05";
+        return program === "shell" ? "\x1bOF" : "\x05";
       case "Backspace":
         return "\x15";
       default:
@@ -261,7 +262,8 @@ export function macTerminalEditingInputFor(
       case "ArrowRight":
         return "\x1bf";
       case "Backspace":
-        return "\x1b\x7f";
+        // Apple's sftp relies on the PTY's Ctrl+W word erase instead of Meta+Backspace.
+        return program === "sftp" ? "\x17" : "\x1b\x7f";
       default:
         return null;
     }
@@ -277,9 +279,9 @@ export function handleMacTerminalEditing(
   event: TerminalKeyEvent,
   sendInput: (input: string) => void,
   platform: ShortcutPlatform,
-  localShell: boolean,
+  program: "shell" | SessionCommand,
 ): boolean {
-  const input = macTerminalEditingInputFor(event, platform, localShell);
+  const input = macTerminalEditingInputFor(event, platform, program);
   if (input === null) {
     return true;
   }

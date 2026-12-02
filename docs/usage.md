@@ -15,6 +15,10 @@
 
 Your system's OpenSSH handles authentication, host keys, and SSH configuration.
 
+On macOS, set **Settings > Terminal > SFTP > OpenSSH executable** for new
+SFTP sessions. For Homebrew, append `/bin/sftp` to the output of
+`brew --prefix openssh`.
+
 ## Terminal tools
 
 - **Find in Terminal…** searches the selected pane. Use Cmd+F on macOS or
