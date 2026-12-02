@@ -100,6 +100,7 @@
     sessionLabel,
     connection,
     command,
+    sftpExecutable,
     selected,
     autofocus,
     focusRequest,
@@ -137,6 +138,7 @@
     sessionLabel: string;
     connection: Connection | null;
     command: SessionCommand;
+    sftpExecutable: string;
     selected: boolean;
     autofocus: boolean;
     focusRequest: number;
@@ -183,7 +185,7 @@
   } = $props();
 
   // Name of the program in status messages.
-  let programName = $derived(connection === null ? "shell" : command);
+  let programName: "shell" | SessionCommand = $derived(connection === null ? "shell" : command);
 
   let container: HTMLDivElement;
   let terminal: SearchableTerminal;
@@ -666,7 +668,7 @@
       if (connection === null) {
         await Sessions.OpenLocal(newProcessInstanceId, terminal.cols, terminal.rows);
       } else if (command === "sftp") {
-        await Sessions.OpenSFTP(newProcessInstanceId, $state.snapshot(connection), terminal.cols, terminal.rows);
+        await Sessions.OpenSFTP(newProcessInstanceId, $state.snapshot(connection), terminal.cols, terminal.rows, sftpExecutable);
       } else {
         await Sessions.Open(newProcessInstanceId, $state.snapshot(connection), terminal.cols, terminal.rows);
       }
@@ -811,7 +813,7 @@
         shortcutsEnabled &&
         status === "live" &&
         terminalHasFocus() &&
-        !handleMacTerminalEditing(event, (input) => terminal.input(input), shortcutPlatform, connection === null)
+        !handleMacTerminalEditing(event, (input) => terminal.input(input), shortcutPlatform, programName)
       ) {
         return false;
       }

@@ -129,15 +129,25 @@ test("encodes Command arrows as xterm Home/End and Option arrows as Meta words",
     const recorder = createInputRecorder();
     const event = keyboardEvent(overrides);
 
-    assert.equal(handleMacTerminalEditing(event, recorder.send, "mac", true), false, JSON.stringify(overrides));
+    assert.equal(handleMacTerminalEditing(event, recorder.send, "mac", "shell"), false, JSON.stringify(overrides));
     assert.equal(event.defaultPrevented, true, JSON.stringify(overrides));
     assert.deepEqual(recorder.receivedBytes, want, JSON.stringify(overrides));
   }
 });
 
 test("keeps remote Command arrow bytes unchanged", () => {
-  assert.equal(macTerminalEditingInputFor(keyboardEvent({ key: "ArrowLeft", shiftKey: false, metaKey: true }), "mac", false), "\x01");
-  assert.equal(macTerminalEditingInputFor(keyboardEvent({ key: "ArrowRight", shiftKey: false, metaKey: true }), "mac", false), "\x05");
+  assert.equal(macTerminalEditingInputFor(keyboardEvent({ key: "ArrowLeft", shiftKey: false, metaKey: true }), "mac", "ssh"), "\x01");
+  assert.equal(macTerminalEditingInputFor(keyboardEvent({ key: "ArrowRight", shiftKey: false, metaKey: true }), "mac", "ssh"), "\x05");
+});
+
+test("uses Ctrl+W for macOS SFTP Option+Backspace", () => {
+  const recorder = createInputRecorder();
+  const event = keyboardEvent({ key: "Backspace", altKey: true, shiftKey: false });
+
+  assert.equal(handleMacTerminalEditing(event, recorder.send, "mac", "sftp"), false);
+  assert.equal(event.defaultPrevented, true);
+  assert.deepEqual(recorder.receivedBytes, [0x17]);
+  assert.equal(macTerminalEditingInputFor(event, "mac", "ssh"), "\x1b\x7f");
 });
 
 test("consumes all matching event phases without duplicating input, while retaining repeat", () => {
@@ -147,10 +157,10 @@ test("consumes all matching event phases without duplicating input, while retain
   const keyup = keyboardEvent({ key: "ArrowLeft", altKey: true, shiftKey: false, type: "keyup" });
   const repeatedKeydown = keyboardEvent({ key: "ArrowLeft", altKey: true, shiftKey: false, repeat: true });
 
-  assert.equal(handleMacTerminalEditing(keydown, recorder.send, "mac", true), false);
-  assert.equal(handleMacTerminalEditing(keypress, recorder.send, "mac", true), false);
-  assert.equal(handleMacTerminalEditing(keyup, recorder.send, "mac", true), false);
-  assert.equal(handleMacTerminalEditing(repeatedKeydown, recorder.send, "mac", true), false);
+  assert.equal(handleMacTerminalEditing(keydown, recorder.send, "mac", "shell"), false);
+  assert.equal(handleMacTerminalEditing(keypress, recorder.send, "mac", "shell"), false);
+  assert.equal(handleMacTerminalEditing(keyup, recorder.send, "mac", "shell"), false);
+  assert.equal(handleMacTerminalEditing(repeatedKeydown, recorder.send, "mac", "shell"), false);
   assert.deepEqual(recorder.receivedBytes, [0x1b, 0x62, 0x1b, 0x62]);
   assert.equal(keypress.defaultPrevented, true);
   assert.equal(keyup.defaultPrevented, true);
@@ -166,14 +176,14 @@ test("gates macOS editing on platform, composition, and exact modifiers", () => 
   ];
 
   for (const event of blocked) {
-    assert.equal(macTerminalEditingInputFor(event, "mac", true), null);
+    assert.equal(macTerminalEditingInputFor(event, "mac", "shell"), null);
     assert.equal(event.defaultPrevented, false);
   }
 
   for (const platform of ["linux", "windows"] as const) {
     const event = keyboardEvent({ key: "ArrowLeft", shiftKey: false, metaKey: true });
-    assert.equal(macTerminalEditingInputFor(event, platform, true), null);
-    assert.equal(handleMacTerminalEditing(event, () => assert.fail("must not emit"), platform, true), true);
+    assert.equal(macTerminalEditingInputFor(event, platform, "shell"), null);
+    assert.equal(handleMacTerminalEditing(event, () => assert.fail("must not emit"), platform, "shell"), true);
   }
 });
 
@@ -220,7 +230,7 @@ test("leaves existing Control editing and application-owned Command input untouc
     keyboardEvent({ key: "1", shiftKey: false, metaKey: true }),
     keyboardEvent({ key: "ArrowLeft", shiftKey: false, metaKey: true, type: "input" }),
   ]) {
-    assert.equal(macTerminalEditingInputFor(event, "mac", true), null, `${event.key} should pass through`);
+    assert.equal(macTerminalEditingInputFor(event, "mac", "shell"), null, `${event.key} should pass through`);
   }
 });
 

@@ -160,14 +160,14 @@ test("shortcut labels expose the native modifier for each desktop", () => {
 test("macOS application shortcuts take precedence over terminal editing mappings", () => {
   const tabShortcut = keyboardEvent({ key: "1", metaKey: true });
   assert.deepEqual(tabCommandFor(tabShortcut, "mac"), { kind: "select", index: 0 });
-  assert.equal(macTerminalEditingInputFor(tabShortcut, "mac", true), null);
+  assert.equal(macTerminalEditingInputFor(tabShortcut, "mac", "shell"), null);
 
   const fontShortcut = keyboardEvent({ key: "=", metaKey: true });
   assert.equal(terminalFontCommandFor(fontShortcut, "mac"), "increase");
-  assert.equal(macTerminalEditingInputFor(fontShortcut, "mac", true), null);
+  assert.equal(macTerminalEditingInputFor(fontShortcut, "mac", "shell"), null);
 
   assert.equal(
-    macTerminalEditingInputFor(keyboardEvent({ key: "c", metaKey: true }), "mac", true),
+    macTerminalEditingInputFor(keyboardEvent({ key: "c", metaKey: true }), "mac", "shell"),
     null,
   );
 });
