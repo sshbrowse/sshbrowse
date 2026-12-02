@@ -272,6 +272,8 @@
   let terminalPasteWarningsDisabled = $state(false);
   let terminalPasteDelayMs = $state(0);
   let terminalSendLinesEnabled = $state(false);
+  let sftpExecutable = $state("");
+  const sftpExecutableRequests = createRequestGeneration();
   let interfaceScale = $state(interfaceScaleDefault);
   // Menus can take focus before invoking zoom, so remember the last content area.
   let zoomTarget: "terminal" | "sidebar" = "terminal";
@@ -930,6 +932,15 @@
   function setTerminalSendLinesEnabled(enabled: boolean) {
     terminalSendLinesEnabled = enabled;
     persistPreference(preferenceKeys.terminalSendLinesEnabled, String(enabled));
+  }
+
+  async function setSFTPExecutable(executable: string) {
+    const requestId = sftpExecutableRequests.next();
+    await Sessions.ValidateSFTPExecutable(executable);
+    if (!sftpExecutableRequests.isCurrent(requestId)) return;
+    // Executables are local to this machine and are excluded from backups.
+    localStorage.setItem(preferenceKeys.sftpExecutable, executable);
+    sftpExecutable = executable;
   }
 
   function setRightClickToPaste(enabled: boolean) {
@@ -1797,6 +1808,13 @@
 
   onMount(() => {
     reloadPreferences();
+    if (macWindowChrome) {
+      try {
+        sftpExecutable = localStorage.getItem(preferenceKeys.sftpExecutable) ?? "";
+      } catch {
+        // Restricted storage leaves the system client selected.
+      }
+    }
     const offClosing = Events.On("application:closing", () => { closing = true; });
 
     void loadConnections()
@@ -2321,6 +2339,7 @@
               sessionLabel={sessionDisplayLabel(displayLabels, session.id)}
               connection={session.connection}
               command={session.command}
+              {sftpExecutable}
               {selected}
               autofocus={session.autofocus}
               focusRequest={terminalFocusRequest}
@@ -2400,6 +2419,8 @@
       {sidebarWidth}
       {sidebarCompact}
       {terminalSendLinesEnabled}
+      sftpExecutable={macWindowChrome ? sftpExecutable : null}
+      onsftpexecutablechange={setSFTPExecutable}
       {updateInfo}
       {updateStatus}
       {updateError}

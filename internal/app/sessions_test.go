@@ -81,6 +81,44 @@ func TestSFTPLocalDirectory(t *testing.T) {
 	}
 }
 
+func TestSFTPExecutable(t *testing.T) {
+	sessions := NewSessions(nil, nil)
+	connection := profile.Connection{User: "test", Host: "transfer.invalid", Port: 2222}
+	if runtime.GOOS != "darwin" {
+		if err := sessions.ValidateSFTPExecutable("/custom/sftp"); err == nil {
+			t.Fatal("custom executable accepted outside macOS")
+		}
+		return
+	}
+
+	defaultArgs, err := sessions.sftpArgv(connection, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := sshcmd.SFTPArgv(connection); !reflect.DeepEqual(defaultArgs, want) {
+		t.Fatalf("default command = %q, want %q", defaultArgs, want)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "custom sftp")
+	if err := os.Symlink(sshcmd.SFTPPath, path); err != nil {
+		t.Fatal(err)
+	}
+	customArgs, err := sessions.sftpArgv(connection, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append([]string{path, "-S", sshcmd.SSHPath}, defaultArgs[1:]...)
+	if !reflect.DeepEqual(customArgs, want) {
+		t.Fatalf("custom command = %q, want %q", customArgs, want)
+	}
+
+	for _, invalid := range []string{"sftp", dir, filepath.Join(dir, "missing")} {
+		if _, err := sessions.sftpArgv(connection, invalid); err == nil {
+			t.Errorf("accepted invalid SFTP executable %q", invalid)
+		}
+	}
+}
+
 func TestSessionsRejectStartAfterShutdown(t *testing.T) {
 	sessions := NewSessions(nil, nil)
 	if err := sessions.ServiceShutdown(); err != nil {

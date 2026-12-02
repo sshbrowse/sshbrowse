@@ -16,6 +16,7 @@ test("Settings shows check, download, retry, and restart controls for each updat
     .replace(/^import BackupPanel from .*;$/gm, "const BackupPanel = () => {};")
     .replace(/^import (\w+) from ["']@lucide\/svelte\/icons\/[^"']+["'];$/gm, "const $1 = () => {};")
     .replace('from "./customPalette"', `from ${JSON.stringify(new URL("../src/lib/customPalette.ts", import.meta.url).href)}`)
+    .replace('from "./errors"', `from ${JSON.stringify(new URL("../src/lib/errors.ts", import.meta.url).href)}`)
     .replace('from "./updates"', `from ${JSON.stringify(new URL("../src/lib/updates.ts", import.meta.url).href)}`)
     .replace('from "./storage"', `from ${JSON.stringify(new URL("../src/lib/storage.ts", import.meta.url).href)}`);
   const directory = mkdtempSync(join(process.cwd(), "node_modules/.settings-updater-test-"));
@@ -38,6 +39,7 @@ test("Settings shows check, download, retry, and restart controls for each updat
       terminalPasteWarningsDisabled: false,
       terminalScrollbackLines: 1000,
       sidebarWidth: 240,
+      sftpExecutable: null,
       updateInfo: { version: "1.0.0", availability: "supported", message: "" },
       updateStatus: "",
       updateError: false,

@@ -20,6 +20,7 @@ export const preferenceKeys = {
   terminalPasteWarningsDisabled: "sshbrowse.terminal.pasteWarningsDisabled",
   terminalPasteDelayMs: "sshbrowse.terminal.pasteDelayMs",
   terminalSendLinesEnabled: "sshbrowse.terminal.sendLinesEnabled",
+  sftpExecutable: "sshbrowse.terminal.sftpExecutable",
   themeName: "sshbrowse.appearance.theme",
   customPalette: "sshbrowse.appearance.customPalette",
   terminalColors: "sshbrowse.appearance.terminalColors",
