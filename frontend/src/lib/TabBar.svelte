@@ -29,7 +29,7 @@
     onselect: (id: number) => void;
     onclose: (id: number) => void;
     onbookmark: (id: number) => void;
-    onnew: () => void;
+    onnew: (opener: HTMLButtonElement) => void;
     ondrop: (sourceTabId: number, targetTabId: number) => void;
   } = $props();
 
@@ -274,7 +274,7 @@
     class="new"
     aria-label="New tab"
     title="New tab"
-    onclick={onnew}
+    onclick={(event) => onnew(event.currentTarget)}
   ><Plus size={16} /></button>
 </div>
 

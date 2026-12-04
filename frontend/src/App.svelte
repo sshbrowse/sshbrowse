@@ -361,8 +361,7 @@
     loadTerminalPane();
   });
 
-  function rememberDialogFocus() {
-    const activeElement = document.activeElement;
+  function rememberDialogFocus(activeElement = document.activeElement) {
     dialogReturnFocus = activeElement instanceof HTMLElement && activeElement !== document.body && activeElement !== document.documentElement
       ? activeElement
       : null;
@@ -1266,21 +1265,23 @@
     }
   }
 
-  function openPicker(useTiling = tilingMode) {
+  function openPicker(useTiling = tilingMode, opener?: HTMLButtonElement) {
     if (!modalDialogOpen() && !scanningImport) {
       closeBroadcastBar(false);
-      rememberDialogFocus();
+      rememberDialogFocus(opener);
       pickerTilingMode = useTiling;
       picking = true;
     }
   }
 
-  function openNewTabPicker() {
-    openPicker(false);
+  function openNewTabPicker(opener?: HTMLButtonElement) {
+    openPicker(false, opener);
   }
 
   function openPickerSelection(connection: Connection | null) {
-    openTab(connection, true, pickerTilingMode);
+    if (openTab(connection, true, pickerTilingMode)) {
+      dialogReturnFocus = null;
+    }
   }
 
   function newConnection(folder = "") {
@@ -1824,7 +1825,7 @@
       });
 
     // While a dialog is up, Close Tab dismisses it and other shortcuts wait.
-    const offNewTab = Events.On("menu:newTab", openNewTabPicker);
+    const offNewTab = Events.On("menu:newTab", () => openNewTabPicker());
     const offNewLocalTerminal = Events.On("menu:newLocalTerminal", newLocalTerminal);
     const offNewSFTP = Events.On("menu:newSFTP", openSFTPForFocusedSession);
     const offNewConnection = Events.On("menu:newConnection", () => {
@@ -2388,7 +2389,7 @@
           <h1 id="empty-session-title">Open a session</h1>
           <p>Choose a saved connection or enter a host.</p>
           <div class="empty-actions">
-            <button class="empty-action primary" onclick={() => openPicker()}>Open session</button>
+            <button class="empty-action primary" onclick={(event) => openPicker(tilingMode, event.currentTarget)}>Open session</button>
             <button class="empty-action" onclick={newLocalTerminal}>Local terminal</button>
           </div>
         </div>
