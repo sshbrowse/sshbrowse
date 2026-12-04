@@ -6,6 +6,7 @@ import {
   connectionsInFolder,
   folderCreationParent,
   visibleConnectionIds,
+  visibleTreeRows,
   type FolderTreeConnection,
 } from "../src/lib/folderTree.ts";
 
@@ -52,6 +53,14 @@ test("visibleConnectionIds follows the recursive visible order", () => {
   assert.deepEqual(visibleConnectionIds(tree, {}), ["root", "team", "prod", "archive"]);
   assert.deepEqual(visibleConnectionIds(tree, { Team: true }), ["root", "archive"]);
   assert.deepEqual(visibleConnectionIds(tree, { "Team/Production": true }), ["root", "team", "archive"]);
+  assert.deepEqual(visibleTreeRows(tree, { "Team/Production": true }), [
+    { kind: "connection", id: "root", parent: "" },
+    { kind: "folder", id: "Team", parent: "" },
+    { kind: "connection", id: "team", parent: "Team" },
+    { kind: "folder", id: "Team/Production", parent: "Team" },
+    { kind: "folder", id: "Archive", parent: "" },
+    { kind: "connection", id: "archive", parent: "Archive" },
+  ]);
 });
 
 test("connectionsInFolder includes direct and nested descendants", () => {

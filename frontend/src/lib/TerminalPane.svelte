@@ -489,8 +489,17 @@
       return;
     }
 
+    if (action === "paste") {
+      // Stop xterm from selecting the word under the pointer before we paste.
+      event.preventDefault();
+      event.stopPropagation();
+      terminal.focus();
+      pasteTerminalClipboard(false);
+      return;
+    }
+
     // Wails discovers custom context menus from this inherited CSS variable.
-    // Temporarily hide it when the click belongs to the terminal or paste.
+    // Temporarily hide it when the click belongs to the terminal program.
     const element = event.currentTarget as HTMLElement;
     const menu = element.style.getPropertyValue("--custom-contextmenu");
     const data = element.style.getPropertyValue("--custom-contextmenu-data");
@@ -502,11 +511,6 @@
         element.style.setProperty("--custom-contextmenu-data", data);
       }
     }, 0);
-    if (action === "paste") {
-      event.preventDefault();
-      terminal.focus();
-      pasteTerminalClipboard(false);
-    }
   }
 
   function handleEditMenuAction(action: EditMenuAction) {
@@ -830,6 +834,8 @@
     // The active element survives window blur, so refocus may not fire on the input.
     const onWindowFocus = () => search?.refresh();
     window.addEventListener("focus", onWindowFocus);
+    const focusTerminal = () => terminal.focus();
+    container.addEventListener("sshbrowse:focus-terminal", focusTerminal);
 
     const offEditMenu = Events.On(editMenuEvent, (event: { data: unknown }) => {
       if (isEditMenuAction(event.data)) {
@@ -955,6 +961,7 @@
       offFileDrop();
       window.removeEventListener(terminalFontEvent, onTerminalFontCommand);
       window.removeEventListener("focus", onWindowFocus);
+      container.removeEventListener("sshbrowse:focus-terminal", focusTerminal);
       offEditMenu();
       offTerminalCopy();
       offTerminalPaste();
@@ -1080,12 +1087,13 @@
     {/if}
     <div
       class="term"
+      data-terminal-activation-target
       bind:this={container}
       role="region"
       aria-label="Terminal"
       style:--custom-contextmenu="terminal"
       style:--custom-contextmenu-data={sessionId}
-      oncontextmenu={handleTerminalContextMenu}
+      oncontextmenucapture={handleTerminalContextMenu}
     ></div>
     {#if searchOpen}
       <form class="terminal-search" role="search" aria-label="Search terminal output" onsubmit={(event) => event.preventDefault()}>

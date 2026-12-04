@@ -4,6 +4,7 @@
   import { parseDestination } from "./connections.svelte";
   import { errorMessage } from "./errors";
   import { isComposingKey } from "./formKeyboard";
+  import { quickOpenRank } from "./quickOpenRanking";
   import { currentPlatform, shortcutLabel } from "./shortcuts";
 
   let {
@@ -23,6 +24,7 @@
 
   let dialog: HTMLDialogElement;
   let listbox: HTMLUListElement;
+  let pressedBackdrop = false;
   let query = $state("");
   let selected = $state(0);
   let error = $state("");
@@ -44,28 +46,18 @@
     }
   }
 
-  // Substring matches rank above in-order character matches ("wk1" finds "worker1").
-  function rank(connection: Connection, needle: string): number {
-    const haystack = `${connection.folder} ${connection.name} ${connection.host}`.toLowerCase();
-    if (needle === "" || haystack.includes(needle)) {
-      return 0;
-    }
-    let position = 0;
-    for (const character of needle) {
-      position = haystack.indexOf(character, position);
-      if (position < 0) {
-        return -1;
-      }
-      position++;
-    }
-    return 1;
+  function isBackdrop(event: MouseEvent): boolean {
+    if (event.target !== dialog) return false;
+    // The browser targets the dialog for clicks on both its padding and backdrop.
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
   }
 
   let rows = $derived.by((): Row[] => {
     const text = query.trim();
     const needle = text.toLowerCase();
     const saved: Row[] = connections
-      .map((connection, index) => ({ connection, index, rank: rank(connection, needle) }))
+      .map((connection, index) => ({ connection, index, rank: quickOpenRank(connection, needle) }))
       .filter((entry) => entry.rank >= 0)
       .sort((a, b) => a.rank - b.rank || a.index - b.index)
       .map((entry) => ({ kind: "saved", connection: entry.connection }));
@@ -97,6 +89,7 @@
     }
     try {
       const connection = await parseDestination(row.text);
+      if (!dialog.open) return;
       dialog.close();
       onpick(connection);
     } catch (err) {
@@ -127,7 +120,18 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={onclose} aria-labelledby={headingId}>
+<!-- svelte-ignore a11y_click_events_have_key_events (the native dialog handles Escape) -->
+<dialog
+  bind:this={dialog}
+  onclose={onclose}
+  aria-labelledby={headingId}
+  onpointerdown={(event) => (pressedBackdrop = event.button === 0 && isBackdrop(event))}
+  onclick={(event) => {
+    const clickedBackdrop = pressedBackdrop && isBackdrop(event);
+    pressedBackdrop = false;
+    if (clickedBackdrop) dismiss();
+  }}
+>
   <div class="heading">
     <h2 id={headingId}>Open session</h2>
     <p>Choose a saved connection or type a destination.</p>
@@ -145,7 +149,7 @@
       aria-expanded="true"
       aria-controls={listboxId}
       aria-activedescendant={rows[selected] ? optionId(rows[selected]) : undefined}
-      placeholder="user@host:port"
+      placeholder="Search connections or enter a host"
       autofocus
       spellcheck="false"
     />

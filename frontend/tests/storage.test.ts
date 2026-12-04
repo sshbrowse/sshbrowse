@@ -31,7 +31,7 @@ function storage(values: Record<string, string> = {}) {
 const expectedDefaults = {
   sidebarWidth: 248,
   sidebarVisible: true,
-  sidebarCompact: false,
+  sidebarCompact: true,
   tilingMode: false,
   rightClickToPaste: false,
   copyOnSelection: true,
@@ -54,7 +54,7 @@ test("current preferences load correctly", () => {
   const preferences = storage({
     [preferenceKeys.sidebarWidth]: "280",
     [preferenceKeys.sidebarVisible]: "false",
-    [preferenceKeys.sidebarCompact]: "true",
+    [preferenceKeys.sidebarCompact]: "false",
     [preferenceKeys.tilingMode]: "true",
     [preferenceKeys.rightClickToPaste]: "true",
     [preferenceKeys.copyOnSelection]: "false",
@@ -74,7 +74,7 @@ test("current preferences load correctly", () => {
   assert.deepEqual(loadPreferences(preferences), {
     sidebarWidth: 280,
     sidebarVisible: false,
-    sidebarCompact: true,
+    sidebarCompact: false,
     tilingMode: true,
     rightClickToPaste: true,
     copyOnSelection: false,

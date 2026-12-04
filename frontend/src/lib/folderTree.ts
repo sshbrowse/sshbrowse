@@ -18,6 +18,12 @@ export interface FolderTree<T extends FolderTreeConnection> {
   folders: FolderNode<T>[];
 }
 
+export interface VisibleTreeRow {
+  kind: "connection" | "folder";
+  id: string;
+  parent: string;
+}
+
 export type FolderCreationContext =
   | { kind: "background" }
   | { kind: "connection"; id: string }
@@ -95,19 +101,29 @@ export function buildFolderTree<T extends FolderTreeConnection>(folderPaths: str
   return tree;
 }
 
-// Connection ids in display order, skipping collapsed folders and their subtrees.
+export function visibleTreeRows<T extends FolderTreeConnection>(
+  tree: FolderTree<T>,
+  collapsed: Record<string, boolean>,
+): VisibleTreeRow[] {
+  const rows: VisibleTreeRow[] = [];
+  function appendChildren(parent: string, connections: T[], folders: FolderNode<T>[]) {
+    for (const connection of connections) {
+      rows.push({ kind: "connection", id: connection.id, parent });
+    }
+    for (const folder of folders) {
+      rows.push({ kind: "folder", id: folder.path, parent });
+      if (!collapsed[folder.path]) {
+        appendChildren(folder.path, folder.connections, folder.children);
+      }
+    }
+  }
+  appendChildren("", tree.connections, tree.folders);
+  return rows;
+}
+
 export function visibleConnectionIds<T extends FolderTreeConnection>(
   tree: FolderTree<T>,
   collapsed: Record<string, boolean>,
 ): string[] {
-  const ids = tree.connections.map((connection) => connection.id);
-  function appendFolder(folder: FolderNode<T>) {
-    if (collapsed[folder.path]) {
-      return;
-    }
-    ids.push(...folder.connections.map((connection) => connection.id));
-    folder.children.forEach(appendFolder);
-  }
-  tree.folders.forEach(appendFolder);
-  return ids;
+  return visibleTreeRows(tree, collapsed).flatMap((row) => row.kind === "connection" ? [row.id] : []);
 }

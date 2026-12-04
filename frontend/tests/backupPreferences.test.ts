@@ -187,7 +187,7 @@ test("custom colors round-trip and old complete backups receive a default palett
     [preferenceKeys.terminalSendLinesEnabled]: _sendLines,
     ...legacy
   } = current;
-  assert.deepEqual(validateBackupPreferences(legacy), current);
+  assert.deepEqual(validateBackupPreferences(legacy), { ...current, [preferenceKeys.sidebarCompact]: "false" });
   assert.throws(() => validateBackupPreferences({ ...legacy, [preferenceKeys.themeName]: "custom" }), /missing/);
   for (const bad of ["null", "[]", '{"surface":"red","accent":"#123456","terminal":"#000000"}', JSON.stringify({ ...palette, extra: "#000000" })]) {
     assert.throws(() => validateBackupPreferences({ ...current, [preferenceKeys.customPalette]: bad }), /invalid/);

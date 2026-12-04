@@ -101,7 +101,7 @@ func buildNativeMenu(wailsApp *application.App, checkForUpdates func()) *applica
 	shell.Add("New Local Terminal").SetAccelerator("CmdOrCtrl+Shift+t").OnClick(func(*application.Context) {
 		wailsApp.Event.Emit(EventMenuNewLocalTerminal)
 	})
-	shell.Add("New SFTP Tab").SetAccelerator("CmdOrCtrl+Shift+p").OnClick(func(*application.Context) {
+	shell.Add("Open SFTP Pane").SetAccelerator("CmdOrCtrl+Shift+p").OnClick(func(*application.Context) {
 		wailsApp.Event.Emit(EventMenuNewSFTP)
 	})
 	shell.Add("New Connection…").SetAccelerator("CmdOrCtrl+n").OnClick(func(*application.Context) {

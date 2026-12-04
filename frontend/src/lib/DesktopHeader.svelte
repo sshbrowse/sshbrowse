@@ -125,7 +125,7 @@
         return [
           { label: "New Tab…", shortcut: newTabShortcut, run: onnewtab },
           { label: "New Local Terminal", shortcut: newLocalShortcut, run: onnewlocal },
-          { label: "New SFTP Tab", shortcut: newSFTPShortcut, run: onnewsftp },
+          { label: "Open SFTP Pane", shortcut: newSFTPShortcut, run: onnewsftp },
           { label: "New Connection…", shortcut: newConnectionShortcut, run: onnewconnection },
           { label: "Import from SSH Config…", run: onimport },
           { separator: true },
