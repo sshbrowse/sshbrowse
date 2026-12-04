@@ -249,7 +249,7 @@
   let bookmarkingSessionId: number | null = null;
   let sidebarVisible = $state(true);
   let sidebarWidth = $state(sidebarDefaultWidth);
-  let sidebarCompact = $state(false);
+  let sidebarCompact = $state(true);
   let tilingMode = $state(false);
   let rightClickToPaste = $state(false);
   let copyOnSelection = $state(true);
@@ -368,16 +368,12 @@
       : null;
   }
 
-  function closeDialog(preserveSidebarSelection = false) {
+  function closeDialog() {
     const returnFocus = dialogReturnFocus;
     dialogReturnFocus = null;
     requestAnimationFrame(() => {
       if (returnFocus?.isConnected) {
-        if (preserveSidebarSelection) {
-          returnFocus.dataset.settingsReturnFocus = "true";
-        }
         returnFocus.focus();
-        delete returnFocus.dataset.settingsReturnFocus;
       } else if (activeId !== null) {
         const selectedSessionId = focusedSessionId(tabs, activeId);
         const selectedSession = sessions.find((session) => session.id === selectedSessionId);
@@ -882,7 +878,7 @@
     loggingSettingsLoading = false;
     loggingSettingsBusy = false;
     settingsOpen = false;
-    closeDialog(true);
+    closeDialog();
   }
 
   function reportSessionCloseError(sessionLabel: string, logPath: string, message: string) {

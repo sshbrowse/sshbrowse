@@ -169,6 +169,7 @@ export function validateBackupPreferences(input: unknown): BackupPreferenceMap {
   if (preferences[preferenceKeys.themeName] !== "custom") {
     preferences[preferenceKeys.customPalette] ??= JSON.stringify(defaultCustomPalette);
   }
+  // Backups predating compact mode captured the standard density.
   preferences[preferenceKeys.sidebarCompact] ??= "false";
   preferences[preferenceKeys.terminalPasteDelayMs] ??= "0";
   preferences[preferenceKeys.terminalSendLinesEnabled] ??= "false";

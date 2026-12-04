@@ -169,7 +169,7 @@ export function loadPreferences(storage: PreferenceStorage): Preferences {
   return {
     sidebarWidth: readSidebarWidth(storage),
     sidebarVisible: readBoolean(storage, preferenceKeys.sidebarVisible, true),
-    sidebarCompact: readBoolean(storage, preferenceKeys.sidebarCompact, false),
+    sidebarCompact: readBoolean(storage, preferenceKeys.sidebarCompact, true),
     tilingMode: readBoolean(storage, preferenceKeys.tilingMode, false),
     rightClickToPaste: readBoolean(storage, preferenceKeys.rightClickToPaste, false),
     copyOnSelection: readBoolean(storage, preferenceKeys.copyOnSelection, true),

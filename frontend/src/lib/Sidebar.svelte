@@ -16,8 +16,10 @@
     folderCreationParent,
     isWithinFolder,
     visibleConnectionIds,
+    visibleTreeRows,
     type FolderCreationContext,
     type FolderNode,
+    type VisibleTreeRow,
   } from "./folderTree";
   import {
     actionConnections,
@@ -34,7 +36,6 @@
   } from "./sidebarActions";
   import {
     emptyConnectionSelection,
-    focusConnection,
     focusContextConnection,
     handleSidebarBackgroundFocus,
     selectAllVisible,
@@ -118,8 +119,10 @@
   }
 
   let sidebar: HTMLElement;
+  let list: HTMLElement;
   let collapsed = $state<Record<string, boolean>>(loadPreferences(localStorage).collapsedFolders);
   let selection = $state(emptyConnectionSelection());
+  let focusedRow = $state("");
   // The folder that the platform's paste shortcut and the creation buttons
   // target; "" is the top level.
   let selectedFolder = $state<string | null>("");
@@ -236,6 +239,11 @@
   }
 
   let tree = $derived(buildFolderTree(folders, connections));
+  let visibleRows = $derived(visibleTreeRows(tree, collapsed));
+  let visibleIds = $derived(visibleRows.flatMap((row) => row.kind === "connection" ? [row.id] : []));
+  let tabStop = $derived(visibleRows.some((row) => rowKey(row) === focusedRow)
+    ? focusedRow
+    : visibleRows[0] && rowKey(visibleRows[0]));
   let selectedIds = $derived(selection.selectedIds.filter((id) => connections.some((connection) => connection.id === id)));
   let selectedIdSet = $derived(new Set(selectedIds));
   let activeConnection = $derived(connections.find((connection) => connection.id === selection.activeId) ?? null);
@@ -260,35 +268,67 @@
       event?.shiftKey ?? false,
       event !== undefined && usesPrimaryModifier(event, shortcutPlatform),
     );
-    selection = selectVisibleConnection(selection, connection.id, visibleIds(), mode);
+    selection = selectVisibleConnection(selection, connection.id, visibleIds, mode);
     selectedFolder = null;
   }
 
-  function focusConnectionRow(event: FocusEvent, connection: Connection) {
-    if (focusingFromClick || contextPointerDown) {
-      return;
-    }
-    // Restoring focus after Settings must keep the current multi-selection.
-    const restoringSelection = (event.currentTarget as HTMLElement).dataset.settingsReturnFocus === "true"
-      || (event.relatedTarget instanceof HTMLElement && event.relatedTarget.closest("dialog") !== null);
-    if (restoringSelection) {
-      if (selectedIdSet.has(connection.id)) {
-        selection = focusContextConnection(selection, connection.id, visibleIds());
-        selectedFolder = null;
-      }
-      return;
-    }
-    selection = focusConnection(selection, connection.id, visibleIds());
-    selectedFolder = null;
+  function rowKey(row: Pick<VisibleTreeRow, "kind" | "id">): string {
+    return `${row.kind}:${row.id}`;
   }
 
-  function focusFolderRow(event: FocusEvent, path: string) {
-    if (focusingFromClick || contextPointerDown) {
+  function showRowMenu(row: HTMLElement) {
+    const bounds = row.getBoundingClientRect();
+    row.dispatchEvent(new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: bounds.left + bounds.width / 2,
+      clientY: bounds.top + bounds.height / 2,
+    }));
+  }
+
+  function navigateTree(event: KeyboardEvent) {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || !target.dataset.treeRow || event.isComposing) {
       return;
     }
-    const returningFromDialog = event.relatedTarget instanceof HTMLElement && event.relatedTarget.closest("dialog") !== null;
-    if (!returningFromDialog) {
-      selectFolder(path);
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      showRowMenu(target.querySelector<HTMLElement>(":scope > .group") ?? target);
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+      return;
+    }
+    const index = visibleRows.findIndex((row) => rowKey(row) === target.dataset.treeRow);
+    const row = visibleRows[index];
+    if (!row) return;
+
+    let next: VisibleTreeRow | undefined;
+    switch (event.key) {
+      case "ArrowUp": next = visibleRows[index - 1]; break;
+      case "ArrowDown": next = visibleRows[index + 1]; break;
+      case "Home": next = visibleRows[0]; break;
+      case "End": next = visibleRows.at(-1); break;
+      case "ArrowRight":
+        if (row.kind === "folder" && collapsed[row.id]) {
+          toggle(row.id);
+        } else if (row.kind === "folder" && visibleRows[index + 1]?.parent === row.id) {
+          next = visibleRows[index + 1];
+        }
+        break;
+      case "ArrowLeft":
+        if (row.kind === "folder" && !collapsed[row.id]) {
+          toggle(row.id);
+        } else if (row.parent !== "") {
+          next = visibleRows.find((candidate) => candidate.kind === "folder" && candidate.id === row.parent);
+        }
+        break;
+      default: return;
+    }
+    event.preventDefault();
+    if (next) {
+      list.querySelector<HTMLElement>(`[data-tree-row="${CSS.escape(rowKey(next))}"]`)?.focus();
     }
   }
 
@@ -314,10 +354,6 @@
     if (event.target === event.currentTarget) {
       contextPointerDown = false;
     }
-  }
-
-  function visibleIds(): string[] {
-    return visibleConnectionIds(tree, collapsed);
   }
 
   // Acting on a row that is part of the selection acts on the whole selection.
@@ -372,7 +408,7 @@
       if (!connectionId) {
         return;
       }
-      selection = selectVisibleConnection(selection, connectionId, visibleIds(), "extend");
+      selection = selectVisibleConnection(selection, connectionId, visibleIds, "extend");
       selectedFolder = null;
       rangeOrigin = { x: event.clientX, y: event.clientY, pointerId: event.pointerId, element };
       element.setPointerCapture(event.pointerId);
@@ -426,7 +462,7 @@
     const element = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-connection-id]");
     const connectionId = element?.dataset.connectionId;
     if (connectionId) {
-      selection = selectVisibleConnection(selection, connectionId, visibleIds(), "extend");
+      selection = selectVisibleConnection(selection, connectionId, visibleIds, "extend");
       selectedFolder = null;
     }
   }
@@ -559,7 +595,7 @@
       onpaste(pasteFolder);
     } else if (key === "a") {
       event.preventDefault();
-      selection = selectAllVisible(selection, visibleIds());
+      selection = selectAllVisible(selection, visibleIds);
       selectedFolder = null;
     }
   }
@@ -582,7 +618,7 @@
         }
         break;
       case "selectAll":
-        selection = selectAllVisible(selection, visibleIds());
+        selection = selectAllVisible(selection, visibleIds);
         selectedFolder = null;
         break;
       case "cut":
@@ -676,10 +712,13 @@
 <svelte:window onblur={() => clearDrag()} />
 
 {#snippet connectionRow(connection: Connection, depth: number)}
+  {@const key = rowKey({ kind: "connection", id: connection.id })}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     role="treeitem"
-    tabindex="0"
+    tabindex={tabStop === key ? 0 : -1}
+    aria-level={depth + 1}
+    aria-keyshortcuts="Shift+F10"
     aria-selected={selectedIdSet.has(connection.id)}
     class="item"
     class:selected={selectedIds.includes(connection.id)}
@@ -688,10 +727,11 @@
     class:drop-after={dropConnection?.id === connection.id && dropConnection.after}
     data-connection-id={connection.id}
     data-folder={connection.folder}
+    data-tree-row={key}
     style:--row-depth={depth}
     style:--custom-contextmenu-data={connection.id}
     aria-label={`${connection.name}, ${destinationLabel(connection)}`}
-    onfocus={(event) => focusConnectionRow(event, connection)}
+    onfocus={() => (focusedRow = key)}
     onpointerdown={(event) => dragStart(event, { kind: "connections", ids: dragIdsFor(connection.id) })}
     onpointermove={pointerMove}
     onpointerup={pointerUp}
@@ -710,12 +750,12 @@
     oncontextmenu={(event) => {
       contextPointerDown = false;
       focusFromClick(event.currentTarget);
-      selection = focusContextConnection(selection, connection.id, visibleIds());
+      selection = focusContextConnection(selection, connection.id, visibleIds);
       showWindowsSidebarMenu(event, "saved-connection", connection.id);
     }}
     ondblclick={() => onopen(connection, false)}
     onkeydown={(event) => {
-      if (event.target !== event.currentTarget) {
+      if (event.target !== event.currentTarget || event.isComposing) {
         return;
       }
       if (event.key === "Enter") {
@@ -724,7 +764,8 @@
         targets.forEach((target) => onopen(target, targets.length === 1));
       } else if (event.key === " ") {
         event.preventDefault();
-        selectConnection(connection, event);
+        selection = selectVisibleConnection(selection, connection.id, visibleIds, event.shiftKey ? "extend" : "toggle");
+        selectedFolder = null;
       }
     }}
   >
@@ -737,21 +778,13 @@
     <button
       type="button"
       class="more"
-      tabindex="0"
+      tabindex="-1"
       aria-haspopup="menu"
       aria-label={`Actions for ${connection.name}`}
       title="Connection actions"
       onclick={(event) => {
         event.stopPropagation();
-        const trigger = event.currentTarget as HTMLElement;
-        const bounds = trigger.getBoundingClientRect();
-        trigger.dispatchEvent(new MouseEvent("contextmenu", {
-          bubbles: true,
-          cancelable: true,
-          button: 2,
-          clientX: bounds.left + bounds.width / 2,
-          clientY: bounds.top + bounds.height / 2,
-        }));
+        showRowMenu(event.currentTarget);
       }}
       onpointerdown={(event) => event.stopPropagation()}
       ondblclick={(event) => event.stopPropagation()}
@@ -762,22 +795,37 @@
 {/snippet}
 
 {#snippet folderRow(folder: FolderNode<Connection>, depth: number)}
-  <div class="folder-block" role="group">
-    <button
-      type="button"
-      role="treeitem"
-      aria-selected={currentFolder === folder.path && selectedFolder !== null && selectedIds.length === 0}
+  {@const key = rowKey({ kind: "folder", id: folder.path })}
+  {@const isSelected = currentFolder === folder.path && selectedFolder !== null && selectedIds.length === 0}
+  <div
+    class="folder-block"
+    role="treeitem"
+    tabindex={tabStop === key ? 0 : -1}
+    aria-level={depth + 1}
+    aria-keyshortcuts="Shift+F10"
+    aria-label={folder.path}
+    aria-expanded={!collapsed[folder.path]}
+    aria-selected={isSelected}
+    data-tree-row={key}
+    onfocus={() => (focusedRow = key)}
+    onkeydown={(event) => {
+      if (event.target === event.currentTarget && !event.isComposing && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        selectFolder(folder.path);
+        toggle(folder.path);
+      }
+    }}
+  >
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events (keyboard activation is on the treeitem) -->
+    <div
       class="group"
-      class:selected={currentFolder === folder.path && selectedFolder !== null && selectedIds.length === 0}
+      class:selected={isSelected}
       class:dragging={draggingFolder !== null && isWithinFolder(folder.path, draggingFolder)}
       class:drop-target={dragging && dropFolder === folder.path}
       data-folder={folder.path}
       style:--row-depth={depth}
       style:--custom-contextmenu={folderContextMenuName(connections, folder.path)}
       style:--custom-contextmenu-data={folder.path}
-      aria-label={folder.path}
-      aria-expanded={!collapsed[folder.path]}
-      onfocus={(event) => focusFolderRow(event, folder.path)}
       onpointerdown={(event) => dragStart(event, { kind: "folder", path: folder.path })}
       onpointermove={dragMove}
       onpointerup={drop}
@@ -787,13 +835,13 @@
           suppressClick = false;
           return;
         }
-        event.currentTarget.focus();
+        event.currentTarget.parentElement?.focus();
         selectFolder(folder.path);
         toggle(folder.path);
       }}
       oncontextmenu={(event) => {
         contextPointerDown = false;
-        focusFromClick(event.currentTarget);
+        event.currentTarget.parentElement?.focus();
         showWindowsSidebarMenu(event, folderContextMenuName(connections, folder.path), folder.path);
       }}
     >
@@ -801,14 +849,16 @@
         {#if collapsed[folder.path]}<ChevronRight size={14} />{:else}<ChevronDown size={14} />{/if}
       </span>
       <span class="folder-name">{folder.name}</span>
-    </button>
-    {#if !collapsed[folder.path]}
-      {#each folder.connections as connection (connection.id)}
-        {@render connectionRow(connection, depth + 1)}
-      {/each}
-      {#each folder.children as child (child.path)}
-        {@render folderRow(child, depth + 1)}
-      {/each}
+    </div>
+    {#if !collapsed[folder.path] && (folder.connections.length || folder.children.length)}
+      <div role="group">
+        {#each folder.connections as connection (connection.id)}
+          {@render connectionRow(connection, depth + 1)}
+        {/each}
+        {#each folder.children as child (child.path)}
+          {@render folderRow(child, depth + 1)}
+        {/each}
+      </div>
     {/if}
   </div>
 {/snippet}
@@ -848,14 +898,16 @@
   <!-- Row elements override this inherited menu. Context events must keep
        bubbling to Wails' window listener so row menus remain native. -->
   <div
+    bind:this={list}
     class="list"
     class:root-drop={dragging && dropFolder === ""}
     data-folder=""
     style:--custom-contextmenu="saved-sidebar"
     style:--custom-contextmenu-data=""
-    tabindex="0"
+    tabindex={tabStop ? -1 : 0}
     role="tree"
     aria-label="Saved connections"
+    aria-multiselectable="true"
     onfocus={(event) => handleSidebarBackgroundFocus(event, focusingFromClick, contextPointerDown, () => selectFolder(""))}
     onpointerdown={backgroundPointerDown}
     onpointerup={backgroundPointerUp}
@@ -869,7 +921,10 @@
       showWindowsSidebarMenu(event, "saved-sidebar", "");
     }}
     onclick={(event) => event.target === event.currentTarget && selectFolder("")}
-    onkeydown={(event) => event.key === "Enter" && event.target === event.currentTarget && selectFolder("")}
+    onkeydown={(event) => {
+      if (event.key === "Enter" && event.target === event.currentTarget) selectFolder("");
+      else navigateTree(event);
+    }}
   >
     {#each tree.connections as connection (connection.id)}
       {@render connectionRow(connection, 0)}
@@ -1094,7 +1149,7 @@
     min-height: 40px;
     padding: 4px 5px 4px calc(8px + var(--row-depth) * 14px);
     border: 1px solid transparent;
-    border-radius: var(--radius-control);
+    border-radius: 4px;
     background: none;
     color: inherit;
     font: inherit;
@@ -1110,12 +1165,13 @@
   }
   .item:hover,
   .group:hover {
-    background: var(--sidebar-row-hover);
+    background: color-mix(in srgb, var(--sidebar-row-hover), var(--sidebar-foreground) 7%);
     color: var(--sidebar-foreground);
   }
   .item.selected,
   .group.selected {
     background: var(--sidebar-row-selected);
+    border-color: color-mix(in srgb, var(--focus-ring) 35%, transparent);
     color: var(--sidebar-foreground);
     outline: none;
   }
@@ -1137,8 +1193,11 @@
   .item.drop-after {
     box-shadow: inset 0 -2px var(--accent);
   }
+  .folder-block:focus {
+    outline: none;
+  }
   .item:focus-visible,
-  .group:focus-visible {
+  .folder-block:focus-visible > .group {
     outline: none;
     box-shadow: inset 2px 0 var(--focus-ring);
   }
@@ -1163,7 +1222,7 @@
     height: 28px;
     padding: 0;
     border: 0;
-    border-radius: 6px;
+    border-radius: 4px;
     background: none;
     color: var(--icon-muted);
     opacity: 0;
@@ -1174,7 +1233,7 @@
     opacity: 1;
   }
   .more:hover {
-    background: var(--sidebar-control-surface);
+    background: color-mix(in srgb, var(--sidebar-foreground) 10%, transparent);
     color: var(--sidebar-foreground);
   }
   .more:focus-visible {
