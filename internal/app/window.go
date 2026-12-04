@@ -181,6 +181,7 @@ func NewMainWindow(wailsApp *application.App, statePath string, menu *applicatio
 			normalFrame = window.Bounds()
 			ready = true
 			mutex.Unlock()
+			registerTerminalActivationClick(window)
 			window.Show()
 			if runtime.GOOS == "linux" {
 				// GTK presents the window without relying on a Wayland position;

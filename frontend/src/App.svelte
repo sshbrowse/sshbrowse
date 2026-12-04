@@ -551,6 +551,16 @@
     }
   }
 
+  function handleWindowActivationClick(event: Event) {
+    if (!activeWorkspace || modalDialogOpen()) {
+      return;
+    }
+    const { x, y } = (event as CustomEvent<{ x: number; y: number }>).detail;
+    const target = document.elementFromPoint(x * window.innerWidth, y * window.innerHeight);
+    const frame = target?.closest("[data-terminal-activation-target]")?.closest(".session-frame.tiled");
+    frame?.querySelector(".term")?.dispatchEvent(new Event("sshbrowse:focus-terminal"));
+  }
+
   function sendBroadcastCommand(recipients: readonly BroadcastSnapshot[], command: string) {
     if (recipients.some((target) => activePastes.has(target.processInstanceId))) {
       throw new Error("Cancel the paste or wait for it to finish.");
@@ -1964,6 +1974,7 @@
     });
     window.addEventListener("keydown", onKeydown);
     window.addEventListener("blur", handleWindowBlur);
+    window.addEventListener("sshbrowse:activation-click", handleWindowActivationClick);
     return () => {
       offClosing();
       offNewTab();
@@ -1998,6 +2009,7 @@
       if (updateCheckResultTimer !== null) clearTimeout(updateCheckResultTimer);
       window.removeEventListener("keydown", onKeydown);
       window.removeEventListener("blur", handleWindowBlur);
+      window.removeEventListener("sshbrowse:activation-click", handleWindowActivationClick);
     };
   });
 </script>
@@ -2274,6 +2286,7 @@
             >
               <button
                 class="tile-select"
+                data-terminal-activation-target
                 title={sessionDisplayLabel(displayLabels, session.id)}
                 onpointerdown={(event) => event.preventDefault()}
                 aria-label={`Select ${sessionDisplayLabel(displayLabels, session.id)}, ${sessionStatusLabel(session.status)}`}

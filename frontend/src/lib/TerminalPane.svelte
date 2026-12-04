@@ -830,6 +830,8 @@
     // The active element survives window blur, so refocus may not fire on the input.
     const onWindowFocus = () => search?.refresh();
     window.addEventListener("focus", onWindowFocus);
+    const focusTerminal = () => terminal.focus();
+    container.addEventListener("sshbrowse:focus-terminal", focusTerminal);
 
     const offEditMenu = Events.On(editMenuEvent, (event: { data: unknown }) => {
       if (isEditMenuAction(event.data)) {
@@ -955,6 +957,7 @@
       offFileDrop();
       window.removeEventListener(terminalFontEvent, onTerminalFontCommand);
       window.removeEventListener("focus", onWindowFocus);
+      container.removeEventListener("sshbrowse:focus-terminal", focusTerminal);
       offEditMenu();
       offTerminalCopy();
       offTerminalPaste();
@@ -1080,6 +1083,7 @@
     {/if}
     <div
       class="term"
+      data-terminal-activation-target
       bind:this={container}
       role="region"
       aria-label="Terminal"
