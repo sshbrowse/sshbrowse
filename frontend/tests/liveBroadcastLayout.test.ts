@@ -76,34 +76,36 @@ for (const [action, reason] of [
   });
 }
 
-test("paced paste drops keystrokes and sends Ctrl+C after cleanup", async () => {
-  const controller = new AbortController();
-  const { promise: finished, resolve } = Promise.withResolvers<void>();
-  const activePastes = new Map([[101, { controller, deferredBytes: 0, finished }]]);
-  const writes: string[] = [];
-  const context = vm.createContext({
-    sessions, activePastes, liveBroadcast: null, liveBroadcastWriter: null, liveBroadcastGeneration: 0,
-    isTerminalTargetCurrent, utf8ByteLength, maximumLiveBroadcastQueuedBytes, console,
-    Sessions: { Write: async (_id: number, input: string) => { writes.push(input); } },
+for (const [encoding, interrupt] of [["legacy", "\x03"], ["Kitty", "\x1b[99;5u"]]) {
+  test(`paced paste drops keystrokes and sends ${encoding} Ctrl+C after cleanup`, async () => {
+    const controller = new AbortController();
+    const { promise: finished, resolve } = Promise.withResolvers<void>();
+    const activePastes = new Map([[101, { controller, deferredBytes: 0, finished }]]);
+    const writes: string[] = [];
+    const context = vm.createContext({
+      sessions, activePastes, liveBroadcast: null, liveBroadcastWriter: null, liveBroadcastGeneration: 0,
+      isTerminalTargetCurrent, utf8ByteLength, maximumLiveBroadcastQueuedBytes, console,
+      Sessions: { Write: async (_id: number, input: string) => { writes.push(input); } },
+    });
+    vm.runInContext(appActions, context);
+    const route = (input: string, mirrorToBroadcast: boolean) => {
+      context.event = { sessionId: 1, processInstanceId: 101, input, mirrorToBroadcast };
+      vm.runInContext("routeTerminalInput(event)", context);
+    };
+
+    route("unexpected key", true);
+    route("\x1b[1;1R", false);
+    assert.equal(controller.signal.aborted, false);
+    route(interrupt, true);
+    assert.equal(controller.signal.aborted, true);
+    assert.deepEqual(writes, ["\x1b[1;1R"]);
+
+    activePastes.delete(101);
+    resolve();
+    await new Promise<void>((done) => setImmediate(done));
+    assert.deepEqual(writes, ["\x1b[1;1R", interrupt]);
   });
-  vm.runInContext(appActions, context);
-  const route = (input: string, mirrorToBroadcast: boolean) => {
-    context.event = { sessionId: 1, processInstanceId: 101, input, mirrorToBroadcast };
-    vm.runInContext("routeTerminalInput(event)", context);
-  };
-
-  route("unexpected key", true);
-  route("\x1b[1;1R", false);
-  assert.equal(controller.signal.aborted, false);
-  route("\x03", true);
-  assert.equal(controller.signal.aborted, true);
-  assert.deepEqual(writes, ["\x1b[1;1R"]);
-
-  activePastes.delete(101);
-  resolve();
-  await new Promise<void>((done) => setImmediate(done));
-  assert.deepEqual(writes, ["\x1b[1;1R", "\x03"]);
-});
+}
 
 test("tile selection and tab reordering preserve the broadcast context", () => {
   const selected = selectSession(tabs, 2)!;
