@@ -764,6 +764,7 @@
       theme: terminalThemeFor(themeName, terminalColors, customPalette),
       minimumContrastRatio: terminalMinimumContrastRatio(themeName, terminalColors),
       scrollback: normalizeTerminalScrollback(scrollbackLines),
+      vtExtensions: { kittyKeyboard: true },
       // The official search addon uses xterm's proposed decoration API.
       allowProposedApi: true,
     });
@@ -821,7 +822,8 @@
       ) {
         return false;
       }
-      return true;
+      // Keep macOS menu shortcuts available when Kitty reporting encodes Command chords.
+      return shortcutPlatform !== "mac" || !event.metaKey;
     });
 
     const onTerminalFontCommand = (event: Event) => {
@@ -886,7 +888,8 @@
           loggingState = { ...finalLoggingState, active: false };
         }
         exitCode = event.data.exitCode;
-        terminal.write(`\r\n[${programName} exited with code ${exitCode}]\r\n`);
+        // A soft reset clears negotiated keyboard modes without clearing scrollback.
+        terminal.write(`\x1b[!p\r\n[${programName} exited with code ${exitCode}]\r\n`);
         setStatus("closed");
       }
     });

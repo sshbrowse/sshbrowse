@@ -646,7 +646,7 @@
       : [];
     const paste = activePastes.get(event.processInstanceId) ?? broadcastPastes[0];
     if (paste !== undefined && event.mirrorToBroadcast) {
-      if (event.input !== "\x03") return; // Ctrl+C
+      if (event.input !== "\x03" && event.input !== "\x1b[99;5u") return; // Legacy and Kitty Ctrl+C.
       paste.controller.abort();
       // Send Ctrl+C after the pending paste writes.
       const bytes = utf8ByteLength(event.input);
