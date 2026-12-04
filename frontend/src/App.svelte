@@ -1030,7 +1030,7 @@
       operationError = "SFTP needs an SSH connection; the focused session is a local shell.";
       return;
     }
-    openSession(session.connection, "sftp", true, false);
+    openSession(session.connection, "sftp", true, true);
   }
 
   function openSession(connection: Connection | null, command: SessionCommand, autofocus: boolean, useTiling = tilingMode) {

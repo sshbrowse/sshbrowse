@@ -5,13 +5,16 @@
 - Create connections with **Shell > New Connection…** or import OpenSSH aliases
   with **Shell > Import from SSH Config…**. Organize them in sidebar folders.
 - Double-click a saved connection, or enter `user@host:port` in the new-tab picker.
-  The **Shell** menu also opens SFTP sessions and local terminals.
+  The **Shell** menu also opens local terminals.
 - The tab bar's **+** button and **Shell > New Tab…** open a separate tab even
   when tiling is on. Use Cmd+T on macOS or Ctrl+Shift+N on Linux and Windows.
 - Enable **View > Toggle Tiling Mode** to open saved connections from the sidebar
   as tiles, up to 12 per tab. To open one in its own tab, right-click it and
   choose **Connect in New Tab**.
 - Set a saved connection or raw ProxyJump route as a jump host when needed.
+- **Shell > Open SFTP Pane** opens SFTP for the focused SSH connection in the
+  same tab, even when tiling is off. If the tab already has 12 panes, SFTP opens
+  in a new tab. Use Cmd+Shift+P on macOS or Ctrl+Shift+P on Linux and Windows.
 
 Your system's OpenSSH handles authentication, host keys, and SSH configuration.
 
