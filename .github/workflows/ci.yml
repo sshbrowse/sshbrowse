@@ -77,7 +77,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -132,7 +132,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -184,7 +184,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
