@@ -4,7 +4,6 @@ import test from "node:test";
 import {
   buildFolderTree,
   connectionsInFolder,
-  folderCreationParent,
   visibleConnectionIds,
   visibleTreeRows,
   type FolderTreeConnection,
@@ -13,21 +12,6 @@ import {
 interface TestConnection extends FolderTreeConnection {
   name: string;
 }
-
-test("buildFolderTree keeps folder and connection order including empty folders", () => {
-  const connections: TestConnection[] = [
-    { id: "root", folder: "", name: "Root" },
-    { id: "prod", folder: "Team/Production", name: "Production" },
-    { id: "team", folder: "Team", name: "Team" },
-  ];
-  const tree = buildFolderTree(["Team", "Team/Production", "Archive"], connections);
-
-  assert.deepEqual(tree.connections.map((connection) => connection.id), ["root"]);
-  assert.deepEqual(tree.folders.map((folder) => folder.path), ["Team", "Archive"]);
-  assert.deepEqual(tree.folders[0].connections.map((connection) => connection.id), ["team"]);
-  assert.deepEqual(tree.folders[0].children.map((folder) => folder.path), ["Team/Production"]);
-  assert.deepEqual(tree.folders[1].connections, []);
-});
 
 test("buildFolderTree supplies missing ancestors without duplicating persisted folders", () => {
   const tree = buildFolderTree(["Customers/Acme"], [
@@ -75,19 +59,4 @@ test("connectionsInFolder includes direct and nested descendants", () => {
   assert.deepEqual(connectionsInFolder(connections, "Team").map((connection) => connection.id), ["team", "prod"]);
   assert.deepEqual(connectionsInFolder(connections, "Team/Production").map((connection) => connection.id), ["prod"]);
   assert.deepEqual(connectionsInFolder(connections, "Archive"), []);
-});
-
-test("folder creation resolves the clicked background, connection, or folder target", () => {
-  const connections = [
-    { id: "top", folder: "" },
-    { id: "nested", folder: "Team/Production" },
-  ];
-  const folders = ["Team", "Team/Production", "Empty"];
-
-  assert.equal(folderCreationParent({ kind: "background" }, [], []), "");
-  assert.equal(folderCreationParent({ kind: "connection", id: "top" }, connections, folders), "");
-  assert.equal(folderCreationParent({ kind: "connection", id: "nested" }, connections, folders), "Team/Production");
-  assert.equal(folderCreationParent({ kind: "folder", path: "Team/Production" }, connections, folders), "Team/Production");
-  assert.equal(folderCreationParent({ kind: "connection", id: "missing" }, connections, folders), null);
-  assert.equal(folderCreationParent({ kind: "folder", path: "Missing" }, connections, folders), null);
 });

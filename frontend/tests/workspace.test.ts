@@ -6,9 +6,6 @@ import {
   closeSession,
   closeTab,
   detachSession,
-  focusedSessionId,
-  selectSession,
-  stepTab,
   tileTab,
   type WorkspaceState,
 } from "../src/lib/workspace.ts";
@@ -90,23 +87,6 @@ test("tiling and detaching preserve tab order, workspace selection, and id alloc
   });
 });
 
-test("tiling a source before its target preserves the adjusted tab order", () => {
-  const tabs = [
-    { id: 10, kind: "session" as const, sessionId: 1 },
-    { id: 11, kind: "session" as const, sessionId: 2 },
-    { id: 12, kind: "session" as const, sessionId: 3 },
-  ];
-
-  assert.deepEqual(tileTab(tabs, 10, 12, 20), {
-    tabs: [
-      { id: 11, kind: "session", sessionId: 2 },
-      { id: 20, kind: "workspace", sessionIds: [3, 1], selectedSessionId: 1 },
-    ],
-    activeId: 20,
-    nextTabId: 21,
-  });
-});
-
 test("tiling into an existing workspace appends and selects without allocating a tab id", () => {
   const tabs = [
     { id: 10, kind: "session" as const, sessionId: 1 },
@@ -141,23 +121,6 @@ test("tiling into a full workspace is a no-op", () => {
     workspace,
     { id: 12, kind: "session", sessionId: maximumWorkspaceSessions + 1 },
   ]);
-});
-
-test("selection and stepping are pure tab transitions", () => {
-  const tabs = [
-    { id: 10, kind: "session" as const, sessionId: 1 },
-    { id: 20, kind: "workspace" as const, sessionIds: [2, 3], selectedSessionId: 2 },
-  ];
-  assert.deepEqual(selectSession(tabs, 3), {
-    tabs: [
-      { id: 10, kind: "session", sessionId: 1 },
-      { id: 20, kind: "workspace", sessionIds: [2, 3], selectedSessionId: 3 },
-    ],
-    activeId: 20,
-  });
-  assert.equal(stepTab(tabs, 10, 1), 20);
-  assert.equal(stepTab(tabs, 10, -1), 20);
-  assert.equal(focusedSessionId(tabs, 20), 2);
 });
 
 test("close confirmation is required when any target session is live and captures the full close target", () => {

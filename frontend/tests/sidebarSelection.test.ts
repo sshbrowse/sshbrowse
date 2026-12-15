@@ -12,44 +12,21 @@ import {
 
 const visibleIds = ["top", "alpha", "beta", "gamma"];
 
-test("plain selection sets the active row and range anchor", () => {
-  assert.deepEqual(
-    selectVisibleConnection(emptyConnectionSelection(), "alpha", visibleIds, "replace"),
-    { selectedIds: ["alpha"], anchorId: "alpha", activeId: "alpha" },
-  );
-});
-
-test("shift selection extends from the anchor in either direction", () => {
+test("shift selection keeps its anchor when extending in either direction", () => {
   const single = selectVisibleConnection(emptyConnectionSelection(), "alpha", visibleIds, "replace");
+  assert.deepEqual(single, { selectedIds: ["alpha"], anchorId: "alpha", activeId: "alpha" });
 
+  const dragged = selectVisibleConnection(single, "beta", visibleIds, "extend");
+  assert.deepEqual(dragged, { selectedIds: ["alpha", "beta"], anchorId: "alpha", activeId: "beta" });
   assert.deepEqual(selectVisibleConnection(single, "gamma", visibleIds, "extend"), {
-    selectedIds: ["alpha", "beta", "gamma"],
-    anchorId: "alpha",
-    activeId: "gamma",
+    selectedIds: ["alpha", "beta", "gamma"], anchorId: "alpha", activeId: "gamma",
   });
-  assert.deepEqual(selectVisibleConnection(single, "top", visibleIds, "extend"), {
-    selectedIds: ["top", "alpha"],
-    anchorId: "alpha",
-    activeId: "top",
-  });
+  const backwards = { selectedIds: ["top", "alpha"], anchorId: "alpha", activeId: "top" };
+  assert.deepEqual(selectVisibleConnection(single, "top", visibleIds, "extend"), backwards);
+  assert.deepEqual(selectVisibleConnection(dragged, "top", visibleIds, "extend"), backwards);
 });
 
-test("shift-drag keeps its anchor while the pointer moves through visible rows", () => {
-  const anchor = selectVisibleConnection(emptyConnectionSelection(), "alpha", visibleIds, "replace");
-  const firstDragTarget = selectVisibleConnection(anchor, "beta", visibleIds, "extend");
-  const secondDragTarget = selectVisibleConnection(firstDragTarget, "top", visibleIds, "extend");
-
-  assert.deepEqual(firstDragTarget, {
-    selectedIds: ["alpha", "beta"],
-    anchorId: "alpha",
-    activeId: "beta",
-  });
-  assert.deepEqual(secondDragTarget, {
-    selectedIds: ["top", "alpha"],
-    anchorId: "alpha",
-    activeId: "top",
-  });
-
+test("shift selection skips hidden rows", () => {
   const collapsedAnchor = selectVisibleConnection(emptyConnectionSelection(), "alpha", ["top", "alpha", "gamma"], "replace");
   assert.deepEqual(selectVisibleConnection(collapsedAnchor, "gamma", ["top", "alpha", "gamma"], "extend"), {
     selectedIds: ["alpha", "gamma"],
@@ -120,49 +97,16 @@ test("returning focus to a selected row preserves the multi-selection", () => {
   });
 });
 
-test("background focus does not replace selection during context actions or dialog return", () => {
-  const selected = {
-    selectedIds: ["alpha", "beta"],
-    anchorId: "alpha",
-    activeId: "beta",
-  };
-  let current = selected;
-  const background = {};
-  const selectBackground = () => {
-    current = emptyConnectionSelection();
-  };
-  const backgroundFocus = {
-    target: background,
-    currentTarget: background,
-    relatedTarget: null,
-  } as Pick<FocusEvent, "target" | "currentTarget" | "relatedTarget">;
+test("only direct sidebar background focus outside clicks, menus and dialogs clears selection", () => {
+  const background = new EventTarget();
+  const focus = { target: background, currentTarget: background, relatedTarget: null };
+  handleSidebarBackgroundFocus(focus, true, false, () => assert.fail("click"));
+  handleSidebarBackgroundFocus(focus, false, true, () => assert.fail("context menu"));
+  handleSidebarBackgroundFocus({ ...focus, target: new EventTarget() }, false, false, () => assert.fail("row"));
+  const dialogChild = Object.assign(new EventTarget(), { closest: () => ({}) });
+  handleSidebarBackgroundFocus({ ...focus, relatedTarget: dialogChild }, false, false, () => assert.fail("dialog"));
 
-  handleSidebarBackgroundFocus(backgroundFocus, true, false, selectBackground);
-  assert.deepEqual(current, selected);
-  handleSidebarBackgroundFocus(backgroundFocus, false, true, selectBackground);
-  assert.deepEqual(current, selected);
-  handleSidebarBackgroundFocus({
-    ...backgroundFocus,
-    relatedTarget: { closest: () => ({}) },
-  } as Pick<FocusEvent, "target" | "currentTarget" | "relatedTarget">, false, false, selectBackground);
-  assert.deepEqual(current, selected);
-
-  handleSidebarBackgroundFocus(backgroundFocus, false, false, selectBackground);
-  assert.deepEqual(current, emptyConnectionSelection());
-});
-
-test("background focus ignores bubbled row focus events", () => {
-  let selected = false;
-  const row = {};
-  const background = {};
-
-  handleSidebarBackgroundFocus({
-    target: row,
-    currentTarget: background,
-    relatedTarget: null,
-  } as Pick<FocusEvent, "target" | "currentTarget" | "relatedTarget">, false, false, () => {
-    selected = true;
-  });
-
-  assert.equal(selected, false);
+  let clears = 0;
+  handleSidebarBackgroundFocus(focus, false, false, () => { clears++; });
+  assert.equal(clears, 1);
 });

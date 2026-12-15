@@ -1,173 +1,150 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
-import ts from "typescript";
-import { canCheckForUpdates, githubReleaseURL } from "../src/lib/updates.ts";
+import * as events from "../src/lib/menuEvents.ts";
 import { preferenceKeys } from "../src/lib/storage.ts";
+import { canCheckForUpdates, githubReleaseURL } from "../src/lib/updates.ts";
+import { appActions, updateListeners } from "./appScript.ts";
+import { storage } from "./storage.ts";
 
-// Execute the real App event callbacks without requiring a desktop WebView.
-// TypeScript's AST keeps this harness independent of callback formatting.
-const source = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
-const script = source.slice(source.indexOf('>', source.indexOf('<script')) + 1, source.indexOf('</script>'));
-const ast = ts.createSourceFile("App.ts", script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const callbacks = new Map<string, string>();
-const actions = new Map<string, string>();
-function visit(node: ts.Node) {
-  if (ts.isFunctionDeclaration(node) && node.name && ["emitCheckForUpdates", "emitDownloadUpdate", "emitRestartUpdate", "setCheckUpdatesOnStartup"].includes(node.name.text)) {
-    actions.set(node.name.text, node.getText(ast));
-  }
-  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text.startsWith("offUpdate") && node.initializer && ts.isCallExpression(node.initializer)) {
-    const callback = node.initializer.arguments[1];
-    if (callback) callbacks.set(node.name.text, callback.getText(ast));
-  }
-  ts.forEachChild(node, visit);
-}
-visit(ast);
+const actions = appActions("emitCheckForUpdates", "emitDownloadUpdate", "emitRestartUpdate", "setCheckUpdatesOnStartup");
+const listeners = updateListeners();
+const release = {
+  automatic: true, checked: true, version: "2.0.0", error: "",
+  releaseURL: "https://github.com/sshbrowse/sshbrowse/releases/tag/v2.0.0",
+};
 
-function app(values = new Map<string, string>()) {
+function app(localStorage = storage()) {
   const emitted: string[] = [];
-  const timers = new Map<number, () => void>();
-  const timerDelays: number[] = [];
-  let nextTimerId = 1;
-  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
-  const state = {
-    updateInfo: null, startupCheckScheduled: false, checkUpdatesOnStartup: true,
+  type Handler = (event: { data: unknown }) => void;
+  const handlers = new Map<string, Handler>();
+  const state = vm.createContext({
+    ...events, preferenceKeys, canCheckForUpdates, githubReleaseURL,
+    Date, setTimeout, clearTimeout, localStorage, persistPreference: localStorage.setItem,
+    updateInfo: null, startupCheckScheduled: false, checkUpdatesOnStartup: true, backupBusy: false,
     startupPromptWanted: true, updatePrompt: null, updateStatus: "", updateError: false,
-    updateBusy: false, updateAvailable: false, updateReady: false, updateReleaseURL: "", backupBusy: false,
+    updateBusy: false, updateAvailable: false, updateReady: false, updateReleaseURL: "",
     updateCheckStartedAt: 0, updateCheckResultTimer: null, manualUpdateCheckMinimumDurationMs: 1000,
-    setTimeout: (callback: () => void, delay: number) => { const id = nextTimerId++; timers.set(id, callback); timerDelays.push(delay); return id; },
-    clearTimeout: (id: number) => { timers.delete(id); },
-    canCheckForUpdates, githubReleaseURL,
-    startupUpdateCheckEvent: "update:startup-check",
-    checkForUpdatesMenuEvent: "menu:checkForUpdates",
-    updateDownloadRequestEvent: "wails:updater:download",
-    updateRestartRequestEvent: "wails:updater:restart",
-    preferenceKeys,
-    persistPreference: (key: string, value: string) => { values.set(key, value); },
-    Events: { Emit: (name: string) => { emitted.push(name); return Promise.resolve(); } },
-    localStorage: storage,
-  };
-  const context = vm.createContext(state);
+    Events: {
+      On: (name: string, handler: Handler) => handlers.set(name, handler),
+      Emit: async (name: string) => { emitted.push(name); },
+    },
+  });
+  actions.runInContext(state);
+  listeners.runInContext(state);
   function send(name: string, data?: unknown) {
-    const callback = callbacks.get(name);
-    assert.ok(callback, `missing ${name} callback`);
-    context.event = { data };
-    const code = ts.transpile(`(${callback})(event)`, { target: ts.ScriptTarget.ES2022 });
-    vm.runInContext(code, context);
+    const handler = handlers.get(name);
+    assert.ok(handler, `missing listener for ${name}`);
+    handler({ data });
   }
-  function runTimers() {
-    const pending = [...timers.values()];
-    timers.clear();
-    for (const callback of pending) callback();
-  }
-  function runAction(name: string, ...args: unknown[]) {
-    const action = actions.get(name);
-    assert.ok(action, `missing ${name} action`);
-    context.args = args;
-    vm.runInContext(ts.transpile(`(${action})(...args)`, { target: ts.ScriptTarget.ES2022 }), context);
-  }
-  return { state, send, emitted, runTimers, timerDelays, timers, runAction, values };
+  return { state, emitted, send };
 }
-const release = { automatic: true, checked: true, version: "2.0.0", releaseURL: "https://github.com/sshbrowse/sshbrowse/releases/tag/v2.0.0", error: "" };
 
 test("backup operations block update actions and preference writes until they finish", () => {
-  const { state, runAction, emitted, values } = app();
-  values.set(preferenceKeys.checkUpdatesOnStartup, "true");
+  const preferences = storage({ [preferenceKeys.checkUpdatesOnStartup]: "true" });
+  const { state, emitted } = app(preferences);
+  function requestUpdates() {
+    state.emitCheckForUpdates();
+    state.emitDownloadUpdate();
+    state.emitRestartUpdate();
+    state.setCheckUpdatesOnStartup(false);
+  }
   state.backupBusy = true;
-  for (const name of ["emitCheckForUpdates", "emitDownloadUpdate", "emitRestartUpdate"]) runAction(name);
-  runAction("setCheckUpdatesOnStartup", false);
+  requestUpdates();
   assert.deepEqual(emitted, []);
   assert.equal(state.checkUpdatesOnStartup, true);
-  assert.equal(values.get(preferenceKeys.checkUpdatesOnStartup), "true");
+  assert.equal(preferences.getItem(preferenceKeys.checkUpdatesOnStartup), "true");
 
   state.backupBusy = false;
-  for (const name of ["emitCheckForUpdates", "emitDownloadUpdate", "emitRestartUpdate"]) runAction(name);
-  runAction("setCheckUpdatesOnStartup", false);
-  assert.deepEqual(emitted, [state.checkForUpdatesMenuEvent, state.updateDownloadRequestEvent, state.updateRestartRequestEvent]);
+  requestUpdates();
+  assert.deepEqual(emitted, ["menu:checkForUpdates", "update:download-request", "wails:updater:user:restart"]);
   assert.equal(state.checkUpdatesOnStartup, false);
-  assert.equal(values.get(preferenceKeys.checkUpdatesOnStartup), "false");
+  assert.equal(preferences.getItem(preferenceKeys.checkUpdatesOnStartup), "false");
 });
 
 test("startup info schedules one check per launch and honors opt-out", () => {
-  const values = new Map([["sshbrowse.updates.lastStartupCheck", String(Date.now())]]);
-  for (const { send, emitted } of [app(values), app(values)]) {
-    send("offUpdateInfo", { availability: "package-manager" });
-    send("offUpdateInfo", { availability: "package-manager" });
+  const preferences = storage({ "sshbrowse.updates.lastStartupCheck": String(Date.now()) });
+  for (const { send, emitted } of [app(preferences), app(preferences)]) {
+    send("update:info", { availability: "package-manager" });
+    send("update:info", { availability: "package-manager" });
     assert.deepEqual(emitted, ["update:startup-check"]);
   }
   const disabled = app();
   disabled.state.checkUpdatesOnStartup = false;
-  disabled.send("offUpdateInfo", { availability: "supported" });
+  disabled.send("update:info", { availability: "supported" });
   assert.deepEqual(disabled.emitted, []);
   const development = app();
-  development.send("offUpdateInfo", { availability: "development" });
+  development.send("update:info", { availability: "development" });
   assert.deepEqual(development.emitted, []);
 });
 
-test("automatic failures leave the interface untouched and never request a download", () => {
-  const { state, send, emitted } = app();
-  send("offUpdateCheckResult", { ...release, version: "", error: "offline" });
-  assert.equal(state.updateStatus, "");
-  assert.equal(state.updateError, false);
-  assert.equal(state.updateBusy, false);
-  assert.equal(state.updatePrompt, null);
-  assert.deepEqual(emitted, []);
-});
+for (const [scenario, result, enabled, expectedURL] of [
+  ["valid release", release, true, release.releaseURL],
+  ["invalid link", { ...release, releaseURL: "https://example.invalid/" }, true, ""],
+  ["opt-out", release, false, release.releaseURL],
+  ["offline", { ...release, version: "", error: "offline" }, true, ""],
+] as const) {
+  test(`automatic update notice and no unsolicited download: ${scenario}`, () => {
+    const { state, send, emitted } = app();
+    state.checkUpdatesOnStartup = enabled;
+    send("update:check-result", result);
+    assert.deepEqual(emitted, []);
+    assert.equal(state.updateError, false);
+    assert.equal(state.updateBusy, false);
+    assert.equal(state.updateReleaseURL, expectedURL);
+    if (result.error) assert.equal(state.updateStatus, "");
+    if (enabled && expectedURL) {
+      assert.equal(state.updateAvailable, true);
+      assert.equal(state.updatePrompt?.version, release.version);
+    } else {
+      assert.equal(state.updatePrompt, null);
+    }
+  });
+}
 
-test("automatic results show a notice only for a validated release and an enabled preference", () => {
-  const { state, send, emitted } = app();
-  send("offUpdateCheckResult", release);
-  assert.equal(state.updateAvailable, true);
-  assert.equal((state.updatePrompt as unknown as { version: string }).version, "2.0.0");
-  assert.equal(state.updateReleaseURL, release.releaseURL);
-  assert.deepEqual(emitted, []);
-  const invalid = app();
-  invalid.send("offUpdateCheckResult", { ...release, releaseURL: "https://example.invalid/" });
-  assert.equal(invalid.state.updatePrompt, null);
-  assert.equal(invalid.state.updateReleaseURL, "");
-  const disabled = app();
-  disabled.state.checkUpdatesOnStartup = false;
-  disabled.send("offUpdateCheckResult", release);
-  assert.equal(disabled.state.updatePrompt, null);
-});
-
-test("manual results report failures and success even with startup checks disabled", () => {
-  const { state, send, runTimers } = app();
+test("manual results report failures and success even with startup checks disabled", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1 });
+  const { state, send } = app();
   state.checkUpdatesOnStartup = false;
-  send("offUpdateStarted");
+  send("update:check-started");
   assert.equal(state.updateBusy, true);
-  send("offUpdateCheckResult", { ...release, automatic: false, version: "", error: "offline" });
-  runTimers();
+  send("update:check-result", { ...release, automatic: false, version: "", error: "offline" });
+  t.mock.timers.tick(1000);
   assert.equal(state.updateBusy, false);
   assert.equal(state.updateError, true);
   assert.match(state.updateStatus, /offline/);
-  send("offUpdateStarted");
-  send("offUpdateCheckResult", { ...release, automatic: false });
-  runTimers();
+  send("update:check-started");
+  send("update:check-result", { ...release, automatic: false });
+  t.mock.timers.tick(1000);
   assert.equal(state.updateAvailable, true);
   assert.equal(state.updateBusy, false);
   assert.equal(state.updateError, false);
   assert.equal(state.updatePrompt, null);
 });
 
-test("late automatic results cannot replace a manual check or staged update", () => {
-  const manual = app();
-  manual.send("offUpdateStarted");
-  manual.send("offUpdateCheckResult", release);
-  assert.equal(manual.state.updateStatus, "Checking for updates…");
-  assert.equal(manual.state.updateBusy, true);
-  manual.send("offUpdateCheckResult", { ...release, automatic: false, version: "" });
-  manual.send("offUpdateCheckResult", release);
-  assert.equal(manual.state.updateStatus, "Checking for updates…");
-  assert.ok(manual.timerDelays[0] > 0 && manual.timerDelays[0] <= 1000);
-  manual.runTimers();
-  assert.equal(manual.state.updateStatus, "SSHBrowse is up to date.");
-  assert.equal(manual.state.updatePrompt, null);
-  const ready = app();
-  ready.send("offUpdateReady");
-  ready.send("offUpdateCheckResult", release);
-  assert.equal(ready.state.updateReady, true);
-  assert.equal(ready.state.updateAvailable, false);
-  assert.equal(ready.state.updateStatus, "Update ready. Restart to use the new version.");
+test("late automatic results cannot replace a manual check or its delayed result", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1 });
+  const { state, send } = app();
+  send("update:check-started");
+  send("update:check-result", release);
+  assert.equal(state.updateStatus, "Checking for updates…");
+  assert.equal(state.updateBusy, true);
+  t.mock.timers.tick(300);
+  send("update:check-result", { ...release, automatic: false, version: "" });
+  send("update:check-result", release);
+  t.mock.timers.tick(699);
+  assert.equal(state.updateStatus, "Checking for updates…");
+  t.mock.timers.tick(1);
+  send("update:check-result", release);
+  assert.equal(state.updateStatus, "SSHBrowse is up to date.");
+  assert.equal(state.updatePrompt, null);
+});
+
+test("late automatic results cannot replace a staged update", () => {
+  const { state, send } = app();
+  send("wails:updater:update-ready");
+  send("update:check-result", release);
+  assert.equal(state.updateReady, true);
+  assert.equal(state.updateAvailable, false);
+  assert.equal(state.updateStatus, "Update ready. Restart to use the new version.");
 });

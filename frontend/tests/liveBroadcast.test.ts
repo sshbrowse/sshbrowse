@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import {
   createLiveBroadcastWriter,
@@ -8,6 +9,7 @@ import {
   liveBroadcastPasteGenerationError,
   liveBroadcastSnapshotInvalidationReason,
   liveBroadcastStartError,
+  type LiveBroadcastPasteState,
 } from "../src/lib/liveBroadcast.ts";
 import type { BroadcastSnapshot } from "../src/lib/routing.ts";
 import type { SessionStatus } from "../src/lib/tabs.ts";
@@ -20,21 +22,15 @@ function liveSession(id: number, processInstanceId: number, status: SessionStatu
   return { id, processInstanceId, status };
 }
 
-async function settle() {
-  await new Promise<void>((resolve) => setImmediate(resolve));
-}
+const snapshot = [target(1, 101), target(2, 102)];
 
 test("live broadcast requires two live targets and includes focus", () => {
-  const one = [target(1, 101)];
-  const two = [...one, target(2, 102)];
-
-  assert.match(liveBroadcastStartError(one, 1) ?? "", /at least two/);
-  assert.match(liveBroadcastStartError(two, 3) ?? "", /Focus a live terminal/);
-  assert.equal(liveBroadcastStartError(two, 1), null);
+  assert.match(liveBroadcastStartError(snapshot.slice(0, 1), 1) ?? "", /at least two/);
+  assert.match(liveBroadcastStartError(snapshot, 3) ?? "", /Focus a live terminal/);
+  assert.equal(liveBroadcastStartError(snapshot, 1), null);
 });
 
 test("snapshot validity preserves process-instance identity", () => {
-  const snapshot = [target(1, 101), target(2, 102)];
   const sessions = [liveSession(1, 101), liveSession(2, 102)];
 
   assert.equal(liveBroadcastSnapshotInvalidationReason(snapshot, sessions, 1), null);
@@ -50,7 +46,6 @@ test("snapshot validity preserves process-instance identity", () => {
 });
 
 test("focus within the snapshot is allowed but focus outside stops it", () => {
-  const snapshot = [target(1, 101), target(2, 102)];
   const sessions = [liveSession(1, 101), liveSession(2, 102)];
 
   assert.equal(liveBroadcastSnapshotInvalidationReason(snapshot, sessions, 2), null);
@@ -60,35 +55,12 @@ test("focus within the snapshot is allowed but focus outside stops it", () => {
   );
 });
 
-test("ordered writer preserves raw control and escape bytes for every target", async () => {
-  const snapshot = [target(1, 101), target(2, 102)];
-  const rawInput = "\x03\x1b[1;5C\x7f\t\r";
-  const writes: Array<{ processInstanceId: number; input: string }> = [];
-  const writer = createLiveBroadcastWriter(snapshot, async (processInstanceId, input) => {
-    writes.push({ processInstanceId, input });
-  }, () => assert.fail("writer should not stop"));
-
-  writer.enqueue("first");
-  writer.enqueue(rawInput);
-  writer.enqueue("last");
-  await settle();
-
-  assert.deepEqual(writes, [
-    { processInstanceId: 101, input: "first" },
-    { processInstanceId: 102, input: "first" },
-    { processInstanceId: 101, input: rawInput },
-    { processInstanceId: 102, input: rawInput },
-    { processInstanceId: 101, input: "last" },
-    { processInstanceId: 102, input: "last" },
-  ]);
-});
-
 test("a paced line reports delivery only after every broadcast write settles", async () => {
   const { promise, resolve } = Promise.withResolvers<void>();
   const controller = new AbortController();
   const writes: number[] = [];
   const writer = createLiveBroadcastWriter(
-    [target(1, 101), target(2, 102)],
+    snapshot,
     async (id) => {
       writes.push(id);
       if (id === 102) await promise;
@@ -96,31 +68,38 @@ test("a paced line reports delivery only after every broadcast write settles", a
     () => assert.fail("writer should not stop"),
   );
   const delivery = writer.writePasteLine("first", controller.signal);
+  let delivered = false;
+  void delivery.then(() => { delivered = true; });
   const queued = writer.writePasteLine("second", controller.signal);
-  await settle();
+  await setImmediate();
   controller.abort();
   resolve();
+  assert.equal(delivered, false, "delivery must wait for process 102");
   assert.equal(await delivery, true);
   assert.equal(await queued, false);
   assert.deepEqual(writes, [101, 102]);
 });
 
-test("source-only replies stay ordered with mirrored input", async () => {
+test("source-only replies stay ordered with mirrored control and escape bytes", async () => {
+  const rawInput = "\x03\x1b[1;5C\x7f\t\r";
   const writes: Array<{ processInstanceId: number; input: string }> = [];
   const writer = createLiveBroadcastWriter(
-    [target(1, 101), target(2, 102)],
-    async (processInstanceId, input) => writes.push({ processInstanceId, input }),
+    snapshot,
+    async (processInstanceId, input) => { writes.push({ processInstanceId, input }); },
     () => assert.fail("writer should not stop"),
   );
 
   writer.enqueue("typed");
+  writer.enqueue(rawInput);
   writer.enqueueTo(101, "reply");
   writer.enqueue("after");
-  await settle();
+  await setImmediate();
 
   assert.deepEqual(writes, [
     { processInstanceId: 101, input: "typed" },
     { processInstanceId: 102, input: "typed" },
+    { processInstanceId: 101, input: rawInput },
+    { processInstanceId: 102, input: rawInput },
     { processInstanceId: 101, input: "reply" },
     { processInstanceId: 101, input: "after" },
     { processInstanceId: 102, input: "after" },
@@ -131,7 +110,7 @@ test("a write failure stops the writer and names its target", async () => {
   const writes: Array<{ processInstanceId: number; input: string }> = [];
   const stops: string[] = [];
   const writer = createLiveBroadcastWriter(
-    [target(1, 101), target(2, 102)],
+    snapshot,
     async (processInstanceId, input) => {
       writes.push({ processInstanceId, input });
       if (processInstanceId === 102) throw new Error("closed");
@@ -141,7 +120,7 @@ test("a write failure stops the writer and names its target", async () => {
 
   writer.enqueue("one");
   writer.enqueue("two");
-  await settle();
+  await setImmediate();
 
   assert.equal(writer.isStopped(), true);
   assert.match(stops[0] ?? "", /session 2/);
@@ -153,9 +132,7 @@ test("a write failure stops the writer and names its target", async () => {
 });
 
 test("a hung target write times out and stops broadcasting", async () => {
-  const snapshot = [target(1, 101), target(2, 102)];
-  let reportStop!: (reason: string) => void;
-  const stopped = new Promise<string>((resolve) => { reportStop = resolve; });
+  const { promise: stopped, resolve: reportStop } = Promise.withResolvers<string>();
   const writer = createLiveBroadcastWriter(
     snapshot,
     async (processInstanceId) => {
@@ -175,59 +152,43 @@ test("a hung target write times out and stops broadcasting", async () => {
   assert.match(reason, /diverged/);
 });
 
-test("manual stop clears queued input without reporting an error", async () => {
-  let releaseIssuedWrite: (() => void) | undefined;
-  const writes: string[] = [];
-  const reportedStops: string[] = [];
-  const writer = createLiveBroadcastWriter(
-    [target(1, 101)],
-    async (_processInstanceId, input) => {
-      writes.push(input);
-      if (input === "issued") {
-        await new Promise<void>((resolve) => { releaseIssuedWrite = resolve; });
-      }
-    },
-    (reason) => reportedStops.push(reason),
-  );
+for (const cause of ["manual stop", "queue overflow"]) {
+  test(`${cause} discards queued input while a write is in flight`, async (context) => {
+    const issued = Promise.withResolvers<void>();
+    context.after(() => issued.resolve());
+    const writes: string[] = [];
+    const stops: string[] = [];
+    const writer = createLiveBroadcastWriter(
+      [target(1, 101)],
+      (_id, input) => {
+        writes.push(input);
+        return issued.promise;
+      },
+      (reason) => stops.push(reason),
+      { maximumQueuedBytes: 4 },
+    );
 
-  writer.enqueue("issued");
-  writer.enqueue("queued");
-  while (releaseIssuedWrite === undefined) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
-  writer.stop();
-
-  assert.equal(writer.isStopped(), true);
-  assert.equal(writer.pendingBytes(), 0);
-  assert.equal(writer.enqueue("after stop"), false);
-  releaseIssuedWrite();
-  await settle();
-
-  assert.deepEqual(writes, ["issued"]);
-  assert.deepEqual(reportedStops, []);
-});
-
-test("queue overflow stops broadcasting and bounds pending bytes", async () => {
-  const stops: string[] = [];
-  let releaseFirstWrite: (() => void) | undefined;
-  const writer = createLiveBroadcastWriter(
-    [target(1, 101), target(2, 102)],
-    async () => new Promise<void>((resolve) => { releaseFirstWrite = resolve; }),
-    (reason) => stops.push(reason),
-    { maximumQueuedBytes: 4, writeTimeoutMs: 100 },
-  );
-
-  writer.enqueue("abc");
-  assert.equal(writer.enqueue("de"), false);
-  assert.equal(writer.isStopped(), true);
-  assert.equal(writer.pendingBytes(), 0);
-  assert.match(stops[0] ?? "", /queue exceeded/);
-  releaseFirstWrite?.();
-  await settle();
-});
+    writer.enqueue("sent");
+    await setImmediate();
+    assert.deepEqual(writes, ["sent"]);
+    assert.equal(writer.enqueue("abc"), true);
+    if (cause === "manual stop") {
+      writer.stop();
+      assert.deepEqual(stops, []);
+    } else {
+      assert.equal(writer.enqueue("de"), false);
+      assert.match(stops[0] ?? "", /queue exceeded/);
+    }
+    assert.equal(writer.isStopped(), true);
+    assert.equal(writer.pendingBytes(), 0);
+    assert.equal(writer.enqueue("x"), false);
+    issued.resolve();
+    await setImmediate();
+    assert.deepEqual(writes, ["sent"]);
+  });
+}
 
 test("stale broadcast paste is rejected after a process change", () => {
-  const snapshot = [target(1, 101), target(2, 102)];
   const sessions = [liveSession(1, 201), liveSession(2, 102)];
 
   assert.match(
@@ -237,7 +198,7 @@ test("stale broadcast paste is rejected after a process change", () => {
   assert.equal(liveBroadcastPasteError(snapshot, [liveSession(1, 101), liveSession(2, 102)], 1, 1, 101, 2), null);
 });
 
-test("clipboard paste checks the generation captured before the read", async () => {
+test("paste confirmation checks generation even when the recipient count is unchanged", () => {
   // A -> B changes twice: stopping A and starting B. Equal recipient counts do not make A's paste valid for B.
   const broadcastB = [target(1, 101), target(3, 103)];
   assert.equal(
@@ -246,55 +207,32 @@ test("clipboard paste checks the generation captured before the read", async () 
   );
   assert.match(liveBroadcastPasteGenerationError(4, 6) ?? "", /broadcast changed/);
   assert.equal(liveBroadcastPasteGenerationError(9, 9), null);
-
-  async function checkClipboardRead(
-    startGeneration: number,
-    startRecipientCount: number | null,
-    nextGeneration: number,
-    nextRecipientCount: number | null,
-    shouldPaste: boolean,
-  ) {
-    let state = { generation: startGeneration, recipientCount: startRecipientCount };
-    let resolveClipboard!: (text: string) => void;
-    const pastes: string[] = [];
-    const rejected: Array<[number, number | null, number, number | null]> = [];
-    const pendingPaste = pasteClipboardForBroadcastGeneration(
-      () => new Promise<string>((resolve) => { resolveClipboard = resolve; }),
-      () => state,
-      (text) => pastes.push(text),
-      (captured, current) => rejected.push([
-        captured.generation,
-        captured.recipientCount,
-        current.generation,
-        current.recipientCount,
-      ]),
-    );
-
-    state = { generation: nextGeneration, recipientCount: nextRecipientCount };
-    resolveClipboard("clipboard contents");
-    await pendingPaste;
-
-    if (shouldPaste) {
-      assert.deepEqual(pastes, ["clipboard contents"]);
-      assert.deepEqual(rejected, []);
-    } else {
-      assert.deepEqual(pastes, []);
-      assert.deepEqual(rejected, [[startGeneration, startRecipientCount, nextGeneration, nextRecipientCount]]);
-    }
-  }
-
-  // Broadcast A stops and B starts while the read is pending.
-  await checkClipboardRead(4, 2, 6, 2, false);
-  // Broadcasting starts while a non-broadcast clipboard read is pending.
-  await checkClipboardRead(8, null, 9, 2, false);
-  // An unchanged generation accepts the clipboard contents.
-  await checkClipboardRead(9, 2, 9, 2, true);
 });
+
+for (const [scenario, before, after, accepted] of [
+  ["same size, different broadcast", { generation: 4, recipientCount: 2 }, { generation: 6, recipientCount: 2 }, false],
+  ["broadcast started", { generation: 8, recipientCount: null }, { generation: 9, recipientCount: 2 }, false],
+  ["unchanged broadcast", { generation: 9, recipientCount: 2 }, { generation: 9, recipientCount: 2 }, true],
+] as const) {
+  test(`clipboard read while broadcasting: ${scenario}`, async (t) => {
+    let state: LiveBroadcastPasteState = before;
+    const clipboard = Promise.withResolvers<string>();
+    const paste = t.mock.fn();
+    const reject = t.mock.fn();
+    const pending = pasteClipboardForBroadcastGeneration(() => clipboard.promise, () => state, paste, reject);
+    state = after;
+    clipboard.resolve("clipboard contents");
+    await pending;
+
+    assert.deepEqual(paste.mock.calls.map((call) => call.arguments), accepted ? [["clipboard contents", before]] : []);
+    assert.deepEqual(reject.mock.calls.map((call) => call.arguments), accepted ? [] : [[before, after]]);
+  });
+}
 
 test("stop cancels a chunk between drain and backend write microtasks", async () => {
   const writes: string[] = [];
   const writer = createLiveBroadcastWriter(
-    [target(1, 101), target(2, 102)],
+    snapshot,
     async (_id, input) => { writes.push(input); },
     () => {},
   );
@@ -302,7 +240,7 @@ test("stop cancels a chunk between drain and backend write microtasks", async ()
   // Drain runs first and schedules backend writes behind this continuation.
   await Promise.resolve();
   writer.stop();
-  await settle();
+  await setImmediate();
   assert.deepEqual(writes, []);
   assert.equal(writer.pendingBytes(), 0);
 });

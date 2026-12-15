@@ -1,37 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isComposingKey, shouldSaveOnEnter, type FormEnterTarget } from "../src/lib/formKeyboard.ts";
+import { isComposingKey, shouldSaveOnEnter } from "../src/lib/formKeyboard.ts";
+import { keyboardEvent } from "./keyboard.ts";
 
-type EnterEvent = Pick<KeyboardEvent, "key" | "isComposing" | "keyCode">;
-
-function enterEvent(overrides: Partial<EnterEvent> = {}): EnterEvent {
-  return { key: "Enter", isComposing: false, keyCode: 13, ...overrides };
+for (const [name, keys, composing] of [
+  ["ordinary Enter", {}, false],
+  ["isComposing", { isComposing: true }, true],
+  ["WebKit keyCode 229", { keyCode: 229 }, true],
+] as const) {
+  test(`only ordinary Enter saves a text input: ${name}`, () => {
+    const event = keyboardEvent(keys);
+    assert.equal(isComposingKey(event), composing);
+    assert.equal(shouldSaveOnEnter(event, { kind: "input", type: "text" }), !composing);
+  });
 }
 
-test("ordinary Enter in a text input requests the save-only path", () => {
-  assert.equal(shouldSaveOnEnter(enterEvent(), { kind: "input", type: "text" }), true);
-});
-
-test("composition-confirming Enter is ignored, including WebKit keyCode 229", () => {
-  const input: FormEnterTarget = { kind: "input", type: "text" };
-
-  assert.equal(shouldSaveOnEnter(enterEvent({ isComposing: true }), input), false);
-  assert.equal(shouldSaveOnEnter(enterEvent({ keyCode: 229 }), input), false);
-});
-
-test("composition keys are left to the input method", () => {
-  assert.equal(isComposingKey(enterEvent()), false);
-  assert.equal(isComposingKey(enterEvent({ isComposing: true })), true);
-  assert.equal(isComposingKey(enterEvent({ keyCode: 229 })), true);
-});
-
 test("buttons, checkboxes, and textareas keep their native Enter behavior", () => {
-  assert.equal(shouldSaveOnEnter(enterEvent(), { kind: "button" }), false);
-  assert.equal(shouldSaveOnEnter(enterEvent(), { kind: "textarea" }), false);
-  assert.equal(shouldSaveOnEnter(enterEvent(), { kind: "input", type: "checkbox" }), false);
+  assert.equal(shouldSaveOnEnter(keyboardEvent(), { kind: "button" }), false);
+  assert.equal(shouldSaveOnEnter(keyboardEvent(), { kind: "textarea" }), false);
+  assert.equal(shouldSaveOnEnter(keyboardEvent(), { kind: "input", type: "checkbox" }), false);
 });
 
 test("Enter in a folder datalist keeps native suggestion handling", () => {
-  assert.equal(shouldSaveOnEnter(enterEvent(), { kind: "input", type: "text", hasDatalist: true }), false);
+  assert.equal(shouldSaveOnEnter(keyboardEvent(), { kind: "input", type: "text", hasDatalist: true }), false);
 });

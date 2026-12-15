@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import vm from "node:vm";
-import ts from "typescript";
+import { appActions } from "./appScript.ts";
 import { createLiveBroadcastWriter, liveBroadcastLayoutInvalidationReason, liveBroadcastSnapshotInvalidationReason, maximumLiveBroadcastQueuedBytes } from "../src/lib/liveBroadcast.ts";
 import { detachSession, focusedSessionId, selectSession, tileTab } from "../src/lib/workspace.ts";
 import { isTerminalTargetCurrent, utf8ByteLength } from "../src/lib/terminalInput.ts";
@@ -15,64 +15,48 @@ const tabs: Tab[] = [
 const snapshot = [1, 2].map((id) => ({ logicalSessionId: id, processInstanceId: id + 100, label: `session ${id}` }));
 const sessions = [1, 2, 3].map((id) => ({ id, processInstanceId: id + 100, status: "live" as const }));
 
-// Exercise the actual App actions so removing their safety guard fails the test.
-const source = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
-const script = source.slice(source.indexOf(">", source.indexOf("<script")) + 1, source.indexOf("</script>"));
-const ast = ts.createSourceFile("App.ts", script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-const names = ["activateTab", "applyTabLayout", "stopLiveBroadcast", "tileTab", "detachSession", "routeTerminalInput"];
-const actions = ast.statements.filter((node) => ts.isFunctionDeclaration(node) && node.name && names.includes(node.name.text));
-assert.equal(actions.length, names.length);
-const appActions = ts.transpile(actions.map((node) => node.getText(ast)).join("\n"), { target: ts.ScriptTarget.ES2022 });
+const actions = appActions("activateTab", "applyTabLayout", "stopLiveBroadcast", "tileTab", "detachSession", "routeTerminalInput");
 
-for (const [action, reason] of [
-  ["detachSession(1)", /layout changed/],
-  ["tileTab(20, 10)", /layout changed/],
-  ["activateTab(20)", /switched tabs/],
+for (const [action, reason, focusedId] of [
+  ["detachSession(1)", /layout changed/, 1],
+  ["tileTab(20, 10)", /layout changed/, 3],
+  ["activateTab(20)", /switched tabs/, 3],
 ] as const) {
-  test(`${action} stops live input before the change, discards queued input and routes subsequent input locally`, async () => {
+  test(`${action} stops live input before the change, discards the queue and routes locally`, async () => {
     const writes: Array<[number, string]> = [];
     const write = async (id: number, input: string) => { writes.push([id, input]); };
     const writer = createLiveBroadcastWriter(snapshot, write, () => {});
-    const state = {
-      activeId: 10, nextTabId: 30,
-      sessions,
-      liveBroadcast: { snapshot } as { snapshot: typeof snapshot } | null,
-      liveBroadcastWriter: writer, liveBroadcastGeneration: 1, liveBroadcastError: "",
-      activePastes: new Map(),
-      liveBroadcastLayoutInvalidationReason, liveBroadcastSnapshotInvalidationReason,
-      detachSessionState: detachSession, tileTabState: tileTab,
-      focusedSessionId, isTerminalTargetCurrent, Sessions: { Write: write }, console,
-    };
     let currentTabs = tabs;
-    Object.defineProperty(state, "tabs", {
-      get: () => currentTabs,
-      set: (next: Tab[]) => {
+    let activeId = 10;
+    const state = vm.createContext({
+      get tabs() { return currentTabs; },
+      set tabs(next: Tab[]) {
         assert.equal(writer.isStopped(), true, "writer must stop before layout assignment");
         assert.equal(writer.pendingBytes(), 0);
         currentTabs = next;
       },
-    });
-    let activeId = 10;
-    Object.defineProperty(state, "activeId", {
-      get: () => activeId,
-      set: (next: number) => {
+      get activeId() { return activeId; },
+      set activeId(next: number) {
         if (next !== activeId) assert.equal(writer.isStopped(), true, "writer must stop before tab selection");
         activeId = next;
       },
+      sessions, nextTabId: 30, activePastes: new Map(),
+      liveBroadcast: { snapshot }, liveBroadcastWriter: writer, liveBroadcastGeneration: 1, liveBroadcastError: "",
+      liveBroadcastLayoutInvalidationReason, liveBroadcastSnapshotInvalidationReason,
+      detachSessionState: detachSession, tileTabState: tileTab,
+      focusedSessionId, isTerminalTargetCurrent, Sessions: { Write: write }, console,
     });
-    const context = vm.createContext(state);
-    vm.runInContext(appActions, context);
+    actions.runInContext(state);
     writer.enqueue("discard");
-    vm.runInContext(action, context);
+    vm.runInContext(action, state);
     assert.equal(state.liveBroadcast, null);
     assert.equal(state.liveBroadcastGeneration, 2);
     assert.match(state.liveBroadcastError, reason);
     assert.equal(writer.pendingBytes(), 0);
-    const sessionId = focusedSessionId(currentTabs, state.activeId)!;
-    context.input = { sessionId, processInstanceId: sessionId + 100, input: "after", mirrorToBroadcast: true };
-    vm.runInContext("routeTerminalInput(input)", context);
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.deepEqual(writes, [[sessionId + 100, "after"]]);
+    assert.equal(focusedSessionId(currentTabs, activeId), focusedId);
+    state.routeTerminalInput({ sessionId: focusedId, processInstanceId: focusedId + 100, input: "after", mirrorToBroadcast: true });
+    await setImmediate();
+    assert.deepEqual(writes, [[focusedId + 100, "after"]]);
   });
 }
 
@@ -87,11 +71,9 @@ for (const [encoding, interrupt] of [["legacy", "\x03"], ["Kitty", "\x1b[99;5u"]
       isTerminalTargetCurrent, utf8ByteLength, maximumLiveBroadcastQueuedBytes, console,
       Sessions: { Write: async (_id: number, input: string) => { writes.push(input); } },
     });
-    vm.runInContext(appActions, context);
-    const route = (input: string, mirrorToBroadcast: boolean) => {
-      context.event = { sessionId: 1, processInstanceId: 101, input, mirrorToBroadcast };
-      vm.runInContext("routeTerminalInput(event)", context);
-    };
+    actions.runInContext(context);
+    const route = (input: string, mirrorToBroadcast: boolean) =>
+      context.routeTerminalInput({ sessionId: 1, processInstanceId: 101, input, mirrorToBroadcast });
 
     route("unexpected key", true);
     route("\x1b[1;1R", false);
@@ -102,13 +84,15 @@ for (const [encoding, interrupt] of [["legacy", "\x03"], ["Kitty", "\x1b[99;5u"]
 
     activePastes.delete(101);
     resolve();
-    await new Promise<void>((done) => setImmediate(done));
+    await setImmediate();
     assert.deepEqual(writes, ["\x1b[1;1R", interrupt]);
   });
 }
 
 test("tile selection and tab reordering preserve the broadcast context", () => {
   const selected = selectSession(tabs, 2)!;
+  assert.equal(focusedSessionId(selected.tabs, selected.activeId), 2);
+  assert.equal(focusedSessionId(tabs, 10), 1);
   assert.equal(liveBroadcastLayoutInvalidationReason(10, tabs, selected.tabs), null);
   assert.equal(liveBroadcastLayoutInvalidationReason(10, tabs, [...tabs].reverse()), null);
   assert.equal(liveBroadcastSnapshotInvalidationReason(snapshot, sessions, focusedSessionId(selected.tabs, selected.activeId)), null);

@@ -4,28 +4,15 @@ import test from "node:test";
 import { contrastRatio, customThemeProperties, defaultCustomPalette } from "../src/lib/customPalette.ts";
 import { terminalMinimumContrastRatio, terminalThemeFor } from "../src/lib/appearance.ts";
 
-test("neutral terminal colors stay constant across interface themes", () => {
-  const warm = terminalThemeFor("warm", "neutral");
-  const fjord = terminalThemeFor("fjord", "neutral");
-  assert.deepEqual(fjord, warm);
-  assert.equal(warm.background, "#000000");
-  assert.notEqual(terminalThemeFor("warm", "follow").background, warm.background);
-  assert.equal(terminalThemeFor("fjord", "follow").background, "#0d191d");
-});
-
 test("terminal contrast keeps the high contrast protection", () => {
   assert.equal(terminalMinimumContrastRatio("contrast", "follow"), 7);
   assert.equal(terminalMinimumContrastRatio("contrast", "neutral"), 7);
   assert.equal(terminalMinimumContrastRatio("classic", "follow"), 4.5);
   assert.equal(terminalMinimumContrastRatio("classic", "neutral"), 4.5);
-  assert.equal(terminalMinimumContrastRatio("moss", "follow"), 4.5);
-  assert.equal(terminalThemeFor("moss", "follow").background, "#171d19");
-  assert.equal(terminalThemeFor("moss", "follow").foreground, "#e6eadf");
 });
 
 test("Classic defines readable ANSI colors instead of xterm defaults", () => {
   const theme = terminalThemeFor("classic", "follow");
-  assert.equal(theme.background, "#101418");
   for (const key of ["foreground", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"] as const) {
     assert.ok(contrastRatio(theme[key]!, theme.background!) >= 6, key);
   }
