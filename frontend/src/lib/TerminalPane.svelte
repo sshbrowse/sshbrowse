@@ -536,6 +536,14 @@
     }
   }
 
+  function fitTerminal() {
+    // FitAddon.fit() clears visible rows before xterm redraws them on the next frame.
+    const size = fit.proposeDimensions();
+    if (size && Number.isInteger(size.cols) && Number.isInteger(size.rows)) {
+      terminal.resize(size.cols, size.rows);
+    }
+  }
+
   function scheduleFit() {
     if (pendingFitFrame !== null) {
       cancelAnimationFrame(pendingFitFrame);
@@ -543,7 +551,7 @@
     pendingFitFrame = requestAnimationFrame(() => {
       pendingFitFrame = null;
       if (!disposed) {
-        fit.fit();
+        fitTerminal();
       }
     });
   }
@@ -771,7 +779,7 @@
     fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(container);
-    fit.fit();
+    fitTerminal();
     const interceptTerminalPaste = (event: ClipboardEvent) => {
       const text = event.clipboardData?.getData("text");
       if (text === undefined) {
@@ -941,7 +949,7 @@
     });
 
     // Hidden panes are still laid out at full size, so every session tracks the window.
-    const observer = new ResizeObserver(() => fit.fit());
+    const observer = new ResizeObserver(fitTerminal);
     observer.observe(container);
 
     const onRecordingRequest = (event: Event) => {
@@ -995,7 +1003,7 @@
   $effect(() => {
     const focusWasRequested = focusRequest !== observedFocusRequest;
     if (mounted && selected && (!wasSelected || focusWasRequested)) {
-      fit.fit();
+      fitTerminal();
       if (searchOpen) {
         void focusSearch();
       } else {
