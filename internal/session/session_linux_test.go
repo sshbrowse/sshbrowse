@@ -85,7 +85,7 @@ func TestNaturalExitStopsChildHoldingPTY(t *testing.T) {
 	defer deadline.Stop()
 	for {
 		state, err := linuxProcessState(childPID)
-		if errors.Is(err, os.ErrNotExist) || state == 'Z' || state == 'X' {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) || state == 'Z' || state == 'X' {
 			return
 		}
 		if err != nil {
@@ -156,7 +156,7 @@ func TestNaturalExitKillsHUPResistantRedirectedPTYChild(t *testing.T) {
 	defer deadline.Stop()
 	for {
 		state, err := linuxProcessState(childPID)
-		if errors.Is(err, os.ErrNotExist) || state == 'Z' || state == 'X' {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) || state == 'Z' || state == 'X' {
 			return
 		}
 		if err != nil {
