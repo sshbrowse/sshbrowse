@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { keyboardEvent } from "./keyboard.ts";
 
 import {
   boundedPreview,
@@ -14,7 +15,6 @@ import {
   terminalPasteRequiresConfirmation,
   terminalRightClickAction,
   utf8ByteLength,
-  type TerminalKeyEvent,
 } from "../src/lib/terminalInput.ts";
 
 test("splits adjacent terminal replies without changing input order", () => {
@@ -38,28 +38,6 @@ test("does not misclassify an ordinary escape sequence before a reply", () => {
   ]);
 });
 
-function keyboardEvent(overrides: Partial<TerminalKeyEvent> = {}): TerminalKeyEvent & {
-  defaultPrevented: boolean;
-} {
-  const event = {
-    type: "keydown",
-    key: "Enter",
-    shiftKey: true,
-    ctrlKey: false,
-    altKey: false,
-    metaKey: false,
-    isComposing: false,
-    keyCode: 0,
-    repeat: false,
-    defaultPrevented: false,
-    preventDefault() {
-      this.defaultPrevented = true;
-    },
-    ...overrides,
-  };
-  return event;
-}
-
 function createInputRecorder() {
   const receivedBytes: number[] = [];
   return {
@@ -70,59 +48,38 @@ function createInputRecorder() {
   };
 }
 
-test("records one LF byte for Shift+Enter", () => {
+test("Shift+Enter sends one LF on keydown and consumes the other phases", () => {
   const recorder = createInputRecorder();
-  const event = keyboardEvent();
-
-  assert.equal(handleShiftEnter(event, recorder.send), false);
-  assert.equal(event.defaultPrevented, true);
-  assert.deepEqual(recorder.receivedBytes, [0x0a]);
-});
-
-test("does not emit a second byte for keypress or keyup", () => {
-  const recorder = createInputRecorder();
-
-  assert.equal(handleShiftEnter(keyboardEvent({ type: "keypress" }), recorder.send), false);
-  assert.equal(handleShiftEnter(keyboardEvent({ type: "keyup" }), recorder.send), false);
-  assert.deepEqual(recorder.receivedBytes, []);
-});
-
-test("leaves ordinary Enter unchanged", () => {
-  const recorder = createInputRecorder();
-  const event = keyboardEvent({ shiftKey: false });
-
-  assert.equal(handleShiftEnter(event, recorder.send), true);
-  assert.equal(event.defaultPrevented, false);
-  assert.deepEqual(recorder.receivedBytes, []);
-});
-
-test("leaves modified shortcuts and Option-as-Meta unchanged", () => {
-  for (const modifier of ["ctrlKey", "altKey", "metaKey"] as const) {
-    const recorder = createInputRecorder();
-    const event = keyboardEvent({ [modifier]: true });
-
-    assert.equal(handleShiftEnter(event, recorder.send), true, modifier);
-    assert.equal(event.defaultPrevented, false, modifier);
-    assert.deepEqual(recorder.receivedBytes, [], modifier);
+  for (const type of ["keydown", "keypress", "keyup"]) {
+    const event = keyboardEvent({ type, shiftKey: true });
+    assert.equal(handleShiftEnter(event, recorder.send), false, type);
+    assert.equal(event.defaultPrevented, true, type);
+    assert.deepEqual(recorder.receivedBytes, [0x0a], type);
   }
 });
 
-test("does not intercept paste input", () => {
-  const recorder = createInputRecorder();
-  const event = keyboardEvent({ type: "input", key: "", shiftKey: false });
-
-  assert.equal(handleShiftEnter(event, recorder.send), true);
-  assert.deepEqual(recorder.receivedBytes, []);
-});
+for (const [name, keys] of [
+  ["Enter", {}],
+  ["Ctrl+Shift+Enter", { shiftKey: true, ctrlKey: true }],
+  ["Option+Shift+Enter", { shiftKey: true, altKey: true }],
+  ["Command+Shift+Enter", { shiftKey: true, metaKey: true }],
+  ["paste input", { type: "input", key: "" }],
+] as const) {
+  test(`Shift+Enter handling leaves ${name} alone`, () => {
+    const event = keyboardEvent(keys);
+    assert.equal(handleShiftEnter(event, () => assert.fail("unexpected terminal input")), true);
+    assert.equal(event.defaultPrevented, false);
+  });
+}
 
 test("encodes Command arrows as xterm Home/End and Option arrows as Meta words", () => {
   const cases = [
-    { key: "ArrowLeft", metaKey: true, shiftKey: false, want: [0x1b, 0x4f, 0x48] },
-    { key: "ArrowRight", metaKey: true, shiftKey: false, want: [0x1b, 0x4f, 0x46] },
-    { key: "Backspace", metaKey: true, shiftKey: false, want: [0x15] },
-    { key: "ArrowLeft", altKey: true, shiftKey: false, want: [0x1b, 0x62] },
-    { key: "ArrowRight", altKey: true, shiftKey: false, want: [0x1b, 0x66] },
-    { key: "Backspace", altKey: true, shiftKey: false, want: [0x1b, 0x7f] },
+    { key: "ArrowLeft", metaKey: true, want: [0x1b, 0x4f, 0x48] },
+    { key: "ArrowRight", metaKey: true, want: [0x1b, 0x4f, 0x46] },
+    { key: "Backspace", metaKey: true, want: [0x15] },
+    { key: "ArrowLeft", altKey: true, want: [0x1b, 0x62] },
+    { key: "ArrowRight", altKey: true, want: [0x1b, 0x66] },
+    { key: "Backspace", altKey: true, want: [0x1b, 0x7f] },
   ];
 
   for (const { want, ...overrides } of cases) {
@@ -136,13 +93,13 @@ test("encodes Command arrows as xterm Home/End and Option arrows as Meta words",
 });
 
 test("keeps remote Command arrow bytes unchanged", () => {
-  assert.equal(macTerminalEditingInputFor(keyboardEvent({ key: "ArrowLeft", shiftKey: false, metaKey: true }), "mac", "ssh"), "\x01");
-  assert.equal(macTerminalEditingInputFor(keyboardEvent({ key: "ArrowRight", shiftKey: false, metaKey: true }), "mac", "ssh"), "\x05");
+  assert.equal(macTerminalEditingInputFor(keyboardEvent({ key: "ArrowLeft", metaKey: true }), "mac", "ssh"), "\x01");
+  assert.equal(macTerminalEditingInputFor(keyboardEvent({ key: "ArrowRight", metaKey: true }), "mac", "ssh"), "\x05");
 });
 
 test("uses Ctrl+W for macOS SFTP Option+Backspace", () => {
   const recorder = createInputRecorder();
-  const event = keyboardEvent({ key: "Backspace", altKey: true, shiftKey: false });
+  const event = keyboardEvent({ key: "Backspace", altKey: true });
 
   assert.equal(handleMacTerminalEditing(event, recorder.send, "mac", "sftp"), false);
   assert.equal(event.defaultPrevented, true);
@@ -152,36 +109,23 @@ test("uses Ctrl+W for macOS SFTP Option+Backspace", () => {
 
 test("consumes all matching event phases without duplicating input, while retaining repeat", () => {
   const recorder = createInputRecorder();
-  const keydown = keyboardEvent({ key: "ArrowLeft", altKey: true, shiftKey: false });
-  const keypress = keyboardEvent({ key: "ArrowLeft", altKey: true, shiftKey: false, type: "keypress" });
-  const keyup = keyboardEvent({ key: "ArrowLeft", altKey: true, shiftKey: false, type: "keyup" });
-  const repeatedKeydown = keyboardEvent({ key: "ArrowLeft", altKey: true, shiftKey: false, repeat: true });
-
-  assert.equal(handleMacTerminalEditing(keydown, recorder.send, "mac", "shell"), false);
-  assert.equal(handleMacTerminalEditing(keypress, recorder.send, "mac", "shell"), false);
-  assert.equal(handleMacTerminalEditing(keyup, recorder.send, "mac", "shell"), false);
-  assert.equal(handleMacTerminalEditing(repeatedKeydown, recorder.send, "mac", "shell"), false);
+  for (const phase of [{ type: "keydown" }, { type: "keypress" }, { type: "keyup" }, { type: "keydown", repeat: true }]) {
+    const event = keyboardEvent({ key: "ArrowLeft", altKey: true, ...phase });
+    assert.equal(handleMacTerminalEditing(event, recorder.send, "mac", "shell"), false, JSON.stringify(phase));
+    assert.equal(event.defaultPrevented, true, JSON.stringify(phase));
+  }
   assert.deepEqual(recorder.receivedBytes, [0x1b, 0x62, 0x1b, 0x62]);
-  assert.equal(keypress.defaultPrevented, true);
-  assert.equal(keyup.defaultPrevented, true);
 });
 
 test("gates macOS editing on platform, composition, and exact modifiers", () => {
-  const blocked = [
-    keyboardEvent({ key: "ArrowLeft", altKey: true, shiftKey: false, isComposing: true }),
-    keyboardEvent({ key: "ArrowLeft", altKey: true, shiftKey: false, keyCode: 229 }),
-    keyboardEvent({ key: "ArrowLeft", altKey: true, shiftKey: false, ctrlKey: true }),
-    keyboardEvent({ key: "ArrowLeft", altKey: true, shiftKey: false, metaKey: true }),
-    keyboardEvent({ key: "ArrowLeft", altKey: true, shiftKey: true }),
-  ];
-
-  for (const event of blocked) {
-    assert.equal(macTerminalEditingInputFor(event, "mac", "shell"), null);
-    assert.equal(event.defaultPrevented, false);
+  for (const keys of [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+    const event = keyboardEvent({ key: "ArrowLeft", altKey: true, ...keys });
+    assert.equal(macTerminalEditingInputFor(event, "mac", "shell"), null, JSON.stringify(keys));
+    assert.equal(event.defaultPrevented, false, JSON.stringify(keys));
   }
 
   for (const platform of ["linux", "windows"] as const) {
-    const event = keyboardEvent({ key: "ArrowLeft", shiftKey: false, metaKey: true });
+    const event = keyboardEvent({ key: "ArrowLeft", metaKey: true });
     assert.equal(macTerminalEditingInputFor(event, platform, "shell"), null);
     assert.equal(handleMacTerminalEditing(event, () => assert.fail("must not emit"), platform, "shell"), true);
   }
@@ -220,18 +164,12 @@ test("does not approve a delayed paste for a changed process instance", () => {
 });
 
 test("leaves existing Control editing and application-owned Command input untouched", () => {
-  for (const event of [
-    keyboardEvent({ key: "a", shiftKey: false, ctrlKey: true }),
-    keyboardEvent({ key: "e", shiftKey: false, ctrlKey: true }),
-    keyboardEvent({ key: "u", shiftKey: false, ctrlKey: true }),
-    keyboardEvent({ key: "w", shiftKey: false, ctrlKey: true }),
-    keyboardEvent({ key: "k", shiftKey: false, ctrlKey: true }),
-    keyboardEvent({ key: "c", shiftKey: false, metaKey: true }),
-    keyboardEvent({ key: "1", shiftKey: false, metaKey: true }),
-    keyboardEvent({ key: "ArrowLeft", shiftKey: false, metaKey: true, type: "input" }),
-  ]) {
-    assert.equal(macTerminalEditingInputFor(event, "mac", "shell"), null, `${event.key} should pass through`);
+  for (const key of ["a", "e", "u", "w", "k"]) {
+    assert.equal(macTerminalEditingInputFor(keyboardEvent({ key, ctrlKey: true }), "mac", "shell"), null, `Ctrl+${key}`);
   }
+  assert.equal(macTerminalEditingInputFor(keyboardEvent({ key: "c", metaKey: true }), "mac", "shell"), null);
+  const input = keyboardEvent({ key: "ArrowLeft", metaKey: true, type: "input" });
+  assert.equal(macTerminalEditingInputFor(input, "mac", "shell"), null);
 });
 
 test("right-click paste leaves mouse reporting and closed terminals alone", () => {

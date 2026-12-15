@@ -6,24 +6,7 @@ import {
   validateBackupPreferences,
 } from "../src/lib/backupPreferences.ts";
 import { preferenceKeys } from "../src/lib/storage.ts";
-
-function storage(initial: Record<string, string> = {}) {
-  const entries = new Map(Object.entries(initial));
-  return {
-    getItem(key: string) {
-      return entries.get(key) ?? null;
-    },
-    setItem(key: string, value: string) {
-      entries.set(key, value);
-    },
-    removeItem(key: string) {
-      entries.delete(key);
-    },
-    snapshot() {
-      return Object.fromEntries(entries);
-    },
-  };
-}
+import { storage } from "./storage.ts";
 
 test("capture exports effective preferences and excludes unknown keys", () => {
   const source = storage({
@@ -71,18 +54,14 @@ test("validation requires the exact known settings and rejects unsafe values", (
     () => validateBackupPreferences({ ...valid, "sshbrowse.unknown": "true" }),
     /incomplete|unsupported/,
   );
-  assert.throws(
-    () => validateBackupPreferences({ ...valid, [preferenceKeys.sidebarVisible]: "yes" }),
-    /invalid/,
-  );
-  assert.throws(
-    () => validateBackupPreferences({ ...valid, [preferenceKeys.terminalScrollbackLines]: "50001" }),
-    /invalid/,
-  );
-  assert.throws(
-    () => validateBackupPreferences({ ...valid, [preferenceKeys.collapsedFolders]: '["ok",""]' }),
-    /invalid/,
-  );
+  for (const [key, value] of [
+    [preferenceKeys.sidebarVisible, "yes"],
+    [preferenceKeys.terminalScrollbackLines, "50001"],
+    [preferenceKeys.collapsedFolders, '["ok",""]'],
+    [preferenceKeys.collapsedFolders, '["Team","Team"]'],
+  ]) {
+    assert.throws(() => validateBackupPreferences({ ...valid, [key]: value }), /invalid/, `${key} = ${value}`);
+  }
   for (const path of [".", "Team/../Prod", "Team//Prod", " Team", "Team\tProd", "x".repeat(256)]) {
     assert.throws(
       () => validateBackupPreferences({ ...valid, [preferenceKeys.collapsedFolders]: JSON.stringify([path]) }),
@@ -90,17 +69,14 @@ test("validation requires the exact known settings and rejects unsafe values", (
       `rejected folder path ${JSON.stringify(path)}`,
     );
   }
-  assert.throws(
-    () => validateBackupPreferences({ ...valid, [preferenceKeys.collapsedFolders]: '["Team","Team"]' }),
-    /invalid/,
-  );
 });
 
-test("a local storage write failure rolls back all preferences and skips the backend operation", async () => {
-  const initial = {
-    [preferenceKeys.sidebarVisible]: "false",
-    "sshbrowse.future.setting": "preserve",
-  };
+const initial = {
+  [preferenceKeys.sidebarVisible]: "false",
+  "sshbrowse.future.setting": "preserve",
+};
+
+test("a local storage write failure rolls back all preferences and skips the backend operation", async (t) => {
   const target = storage(initial);
   const imported = captureBackupPreferences(storage({ [preferenceKeys.sidebarVisible]: "true" }));
   const originalSetItem = target.setItem;
@@ -112,24 +88,13 @@ test("a local storage write failure rolls back all preferences and skips the bac
     }
     originalSetItem(key, value);
   };
-  let called = false;
-
-  await assert.rejects(
-    applyBackupPreferences(target, imported, async () => {
-      called = true;
-      return "unexpected";
-    }),
-    /quota exceeded/,
-  );
-  assert.equal(called, false);
+  const commit = t.mock.fn(async () => {});
+  await assert.rejects(applyBackupPreferences(target, imported, commit), /quota exceeded/);
+  assert.equal(commit.mock.callCount(), 0);
   assert.deepEqual(target.snapshot(), initial);
 });
 
 test("backend failure restores exact prior settings and preserves transient keys", async () => {
-  const initial = {
-    [preferenceKeys.sidebarVisible]: "false",
-    "sshbrowse.future.setting": "preserve",
-  };
   const target = storage(initial);
   const imported = captureBackupPreferences(storage({ [preferenceKeys.sidebarVisible]: "true" }));
 
@@ -144,10 +109,7 @@ test("backend failure restores exact prior settings and preserves transient keys
 });
 
 test("successful apply returns the backend result and writes imported settings", async () => {
-  const target = storage({
-    [preferenceKeys.sidebarVisible]: "false",
-    "sshbrowse.future.setting": "preserve",
-  });
+  const target = storage(initial);
   const imported = captureBackupPreferences(storage({
     [preferenceKeys.sidebarVisible]: "true",
     [preferenceKeys.themeName]: "fjord",
@@ -161,7 +123,6 @@ test("successful apply returns the backend result and writes imported settings",
 });
 
 test("null preferences leave storage untouched while still committing the import", async () => {
-  const initial = { [preferenceKeys.sidebarVisible]: "false" };
   const target = storage(initial);
   const result = await applyBackupPreferences(target, null, async () => "committed");
   assert.equal(result, "committed");

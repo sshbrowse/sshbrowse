@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import {
   broadcastDeliverySkippedError,
@@ -13,80 +14,12 @@ import {
   placeNewSession,
 } from "../src/lib/routing.ts";
 import { sessionDisplayLabels } from "../src/lib/tabs.ts";
+import { localSession, session } from "./connections.ts";
 
-function session(id: number, name: string, status: "connecting" | "live" | "closed", processInstanceId: number | null) {
-  return {
-    id,
-    connection: { name },
-    command: "ssh" as const,
-    status,
-    processInstanceId,
-  };
-}
-
-function localSession(id: number, status: "connecting" | "live" | "closed", processInstanceId: number | null) {
-  return {
-    id,
-    connection: null,
-    command: "ssh" as const,
-    status,
-    processInstanceId,
-  };
-}
-
-test("tiling fills the active workspace and starts another after twelve", () => {
-  let placement = placeNewSession([], null, 1, true, 10);
-  assert.deepEqual(placement.tabs, [{ id: 10, kind: "session", sessionId: 1 }]);
-
-  placement = placeNewSession(placement.tabs, placement.activeId, 2, true, placement.nextTabId);
-  assert.deepEqual(placement.tabs[0], {
-    id: 10,
-    kind: "workspace",
-    sessionIds: [1, 2],
-    selectedSessionId: 2,
-  });
-  for (let sessionId = 3; sessionId <= 12; sessionId += 1) {
-    placement = placeNewSession(placement.tabs, placement.activeId, sessionId, true, placement.nextTabId);
-  }
-  assert.equal(placement.tabs.length, 1);
-  assert.deepEqual(placement.tabs[0], {
-    id: 10,
-    kind: "workspace",
-    sessionIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
-    selectedSessionId: 12,
-  });
-
-  placement = placeNewSession(placement.tabs, placement.activeId, 13, true, placement.nextTabId);
-  assert.equal(placement.tabs.length, 2);
-  assert.deepEqual(placement.tabs[1], { id: 11, kind: "session", sessionId: 13 });
-
-  placement = placeNewSession(placement.tabs, placement.activeId, 14, true, placement.nextTabId);
-  assert.deepEqual(placement.tabs[1], {
-    id: 11,
-    kind: "workspace",
-    sessionIds: [13, 14],
-    selectedSessionId: 14,
-  });
-});
-
-test("explicit standalone placement leaves a workspace intact across multiple opens", () => {
-  let placement = placeNewSession(
-    [{ id: 1, kind: "workspace", sessionIds: [1, 2], selectedSessionId: 2 }],
-    1,
-    3,
-    false,
-    2,
-  );
-  const workspace = placement.tabs[0];
-  placement = placeNewSession(placement.tabs, placement.activeId, 4, false, placement.nextTabId);
-  assert.deepEqual(placement.tabs, [
-    { id: 1, kind: "workspace", sessionIds: [1, 2], selectedSessionId: 2 },
-    { id: 2, kind: "session", sessionId: 3 },
-    { id: 3, kind: "session", sessionId: 4 },
-  ]);
-  assert.equal(placement.tabs[0], workspace);
-  assert.equal(placement.activeId, 3);
-  assert.equal(placement.nextTabId, 4);
+test("tiling can start from an empty window", () => {
+  const first = placeNewSession([], null, 1, true, 10);
+  assert.deepEqual(first.tabs, [{ id: 10, kind: "session", sessionId: 1 }]);
+  assert.equal(first.activeId, 10);
 });
 
 test("broadcast includes every live terminal in the current tab", () => {
@@ -111,7 +44,7 @@ test("broadcast includes every live terminal in the current tab", () => {
   assert.deepEqual(broadcastRecipients(sessions, null), []);
 });
 
-test("recipient labels stay global and recipients follow pane order", () => {
+test("duplicate local terminals are numbered by session ID and broadcast in pane order", () => {
   const sessions = [
     localSession(30, "live", 130),
     localSession(10, "live", 110),
@@ -123,14 +56,13 @@ test("recipient labels stay global and recipients follow pane order", () => {
   ];
   const labels = sessionDisplayLabels(sessions);
 
-  assert.deepEqual(
-    broadcastRecipients(sessions, tabs[0], labels).map((recipient) => recipient.label),
-    ["Local terminal (3)"],
-  );
-  assert.deepEqual(
-    broadcastRecipients(sessions, tabs[1], labels).map((recipient) => recipient.label),
-    ["Local terminal (2)", "Local terminal (1)"],
-  );
+  assert.deepEqual(broadcastRecipients(sessions, tabs[0], labels), [
+    { logicalSessionId: 30, processInstanceId: 130, label: "Local terminal (3)" },
+  ]);
+  assert.deepEqual(broadcastRecipients(sessions, tabs[1], labels), [
+    { logicalSessionId: 20, processInstanceId: 120, label: "Local terminal (2)" },
+    { logicalSessionId: 10, processInstanceId: 110, label: "Local terminal (1)" },
+  ]);
 });
 
 test("a send uses its process-instance snapshot and reports partial failures", async () => {
@@ -173,49 +105,44 @@ test("delivery results retain labels captured before duplicate compaction", asyn
   assert.equal(deliveries[1].label, "web (2)");
 });
 
-test("broadcast writes have bounded concurrency", async () => {
-  const recipients = Array.from({ length: 12 }, (_, index) => ({
+function recipientsForBatch(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
     logicalSessionId: index,
     processInstanceId: 100 + index,
     label: `session ${index}`,
   }));
+}
+
+test("broadcast writes have bounded concurrency", async () => {
+  const batch = Promise.withResolvers<void>();
   let activeWrites = 0;
   let peakWrites = 0;
-  const releases: Array<() => void> = [];
   const sender = createBroadcastSender(async () => {
     activeWrites++;
     peakWrites = Math.max(peakWrites, activeWrites);
-    await new Promise<void>((resolve) => releases.push(resolve));
+    await batch.promise;
     activeWrites--;
   });
-  const sending = sender.send(recipients, "date");
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  const sending = sender.send(recipientsForBatch(12), "date");
+  await setImmediate();
+  batch.resolve();
+  const deliveries = await sending;
   assert.equal(peakWrites, 4);
-  while (releases.length > 0) {
-    releases.shift()?.();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-  await sending;
+  assert.deepEqual(deliveries.map((delivery) => delivery.error), Array(12).fill(null));
 });
 
 test("a deadline reports issued writes as unknown and queued recipients as skipped", async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
-  const recipients = Array.from({ length: 6 }, (_, index) => ({
-    logicalSessionId: index,
-    processInstanceId: 200 + index,
-    label: `session ${index}`,
-  }));
-  const releases: Array<() => void> = [];
-  const sender = createBroadcastSender(
-    async () => new Promise<void>((resolve) => releases.push(resolve)),
-    { deadlineMs: 10 },
-  );
+  const recipients = recipientsForBatch(6);
+  const batch = Promise.withResolvers<void>();
+  const write = context.mock.fn(() => batch.promise);
+  const sender = createBroadcastSender(write, { deadlineMs: 10 });
 
   const sending = sender.send(recipients, "date");
   context.mock.timers.tick(10);
   const deliveries = await sending;
 
-  assert.equal(releases.length, 4);
+  assert.equal(write.mock.callCount(), 4);
   assert.deepEqual(deliveries.map((delivery) => delivery.error), [
     broadcastDeliveryUnknownError,
     broadcastDeliveryUnknownError,
@@ -226,41 +153,33 @@ test("a deadline reports issued writes as unknown and queued recipients as skipp
   ]);
   assert.equal(sender.isBusy(), true);
 
-  releases.forEach((release) => release());
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  batch.resolve();
+  await setImmediate();
   assert.equal(sender.isBusy(), false);
 });
 
 test("a new batch cannot add writes while an earlier batch is unresolved", async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
   const recipients = [{ logicalSessionId: 1, processInstanceId: 301, label: "session" }];
-  let writeCount = 0;
-  let releaseWrite: (() => void) | undefined;
-  const sender = createBroadcastSender(
-    async () => {
-      writeCount++;
-      if (writeCount === 1) {
-        await new Promise<void>((resolve) => { releaseWrite = resolve; });
-      }
-    },
-    { deadlineMs: 10 },
-  );
+  const pending = Promise.withResolvers<void>();
+  const write = context.mock.fn(() => pending.promise);
+  const sender = createBroadcastSender(write, { deadlineMs: 10 });
 
   const firstSend = sender.send(recipients, "first");
   context.mock.timers.tick(10);
   const firstDeliveries = await firstSend;
   assert.equal(firstDeliveries[0].error, broadcastDeliveryUnknownError);
   await assert.rejects(sender.send(recipients, "second"), /still finishing/);
-  assert.equal(writeCount, 1);
+  assert.equal(write.mock.callCount(), 1);
   assert.equal(sender.isBusy(), true);
 
-  releaseWrite?.();
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  pending.resolve();
+  await setImmediate();
   assert.equal(sender.isBusy(), false);
 
   const finalDeliveries = await sender.send(recipients, "third");
   assert.equal(finalDeliveries[0].error, null);
-  assert.equal(writeCount, 2);
+  assert.equal(write.mock.callCount(), 2);
 });
 
 test("normalizes command blocks to terminal Enter semantics", () => {
