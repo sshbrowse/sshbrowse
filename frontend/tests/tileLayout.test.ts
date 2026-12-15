@@ -6,6 +6,7 @@ import { tileGrid } from "../src/lib/tileLayout.ts";
 for (const [count, columns, rowSizes] of [
   [3, 3, [3]],
   [5, 6, [3, 2]],
+  [8, 6, [3, 3, 2]],
   [10, 12, [4, 3, 3]],
 ] as const) {
   test(`${count} panes fill each row from left to right without gaps or overlaps`, () => {
