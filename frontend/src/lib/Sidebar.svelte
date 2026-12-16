@@ -545,7 +545,7 @@
   }
 
   function copyConnectionToSystemClipboard(connection: Connection) {
-    void Clipboard.SetText(connectionAddress(connection)).catch((err) => {
+    void Clipboard.SetText(connection.host).catch((err) => {
       console.warn("Could not copy connection to the clipboard", err);
     });
   }
@@ -558,8 +558,7 @@
       return;
     }
     event.preventDefault();
-    const destination = connectionAddress(connection);
-    event.clipboardData?.setData("text/plain", destination);
+    event.clipboardData?.setData("text/plain", connection.host);
   }
 
   function paste(event: ClipboardEvent) {
