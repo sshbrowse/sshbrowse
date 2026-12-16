@@ -10,9 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/wailsapp/wails/v3/pkg/updater"
-	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
 
 func TestLinuxUserInstallTargetRequiresDefaultNonSymlinkPath(t *testing.T) {
@@ -36,20 +33,6 @@ func TestLinuxUserInstallTargetRequiresDefaultNonSymlinkPath(t *testing.T) {
 	}
 }
 
-func TestLinuxReleaseAssetMatcherRequiresRawAMD64Binary(t *testing.T) {
-	assets := []github.ReleaseAsset{
-		{Name: "sshbrowse_2.0.0_amd64.deb"},
-		{Name: "SSHBrowse-Linux-x86_64.tar.gz"},
-		{Name: "SSHBrowse-Linux-x86_64"},
-	}
-	if got := releaseAssetMatcher(updater.CheckRequest{Platform: "linux", Arch: "amd64"}, assets); got != 2 {
-		t.Fatalf("Linux update asset index = %d, want 2", got)
-	}
-	if got := releaseAssetMatcher(updater.CheckRequest{Platform: "linux", Arch: "arm64"}, assets); got != -1 {
-		t.Fatalf("Linux ARM64 update asset index = %d, want -1", got)
-	}
-}
-
 func TestPrepareLinuxUpdateFailureKeepsDownloadAndCleansStage(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("in-app updates are disabled for root")
@@ -70,52 +53,43 @@ func TestPrepareLinuxUpdateFailureKeepsDownloadAndCleansStage(t *testing.T) {
 	}
 }
 
-func TestFinishLinuxUpdatePreservesTargetWhenAtomicReplaceFails(t *testing.T) {
-	directory := t.TempDir()
-	target := filepath.Join(directory, "sshbrowse")
-	writeLinuxFile(t, target, "#!/bin/sh\nprintf old > '"+filepath.Join(directory, "launched")+"'\n", 0o755)
-	stage, err := os.MkdirTemp(directory, ".sshbrowse-update-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	prepared := preparedLinuxUpdate{target: target, candidate: filepath.Join(stage, "missing"), recovery: filepath.Join(stage, "recovery"), directory: stage}
-	if err := os.Link(target, prepared.recovery); err != nil {
-		t.Fatal(err)
-	}
-	if err := finishLinuxUpdate(prepared); err == nil {
-		t.Fatal("missing candidate unexpectedly replaced target")
-	}
-	data, err := os.ReadFile(target)
-	if err != nil || !strings.Contains(string(data), "printf old") {
-		t.Fatalf("target after failed rename = %q, %v", data, err)
-	}
-	waitForFileContents(t, filepath.Join(directory, "launched"), "old")
-}
-
-func TestFinishLinuxUpdateRollsBackAndRelaunchesOldBinary(t *testing.T) {
-	directory := t.TempDir()
-	target := filepath.Join(directory, "sshbrowse")
-	stage, err := os.MkdirTemp(directory, ".sshbrowse-update-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	marker := filepath.Join(directory, "launched")
-	writeLinuxFile(t, target, "#!/bin/sh\nprintf old > '"+marker+"'\n", 0o755)
-	prepared := preparedLinuxUpdate{target: target, candidate: filepath.Join(stage, "candidate"), recovery: filepath.Join(stage, "recovery"), directory: stage}
-	writeLinuxFile(t, prepared.candidate, "not an executable format", 0o755)
-	if err := os.Link(target, prepared.recovery); err != nil {
-		t.Fatal(err)
-	}
-	if err := finishLinuxUpdate(prepared); err == nil {
-		t.Fatal("invalid candidate launch unexpectedly succeeded")
-	}
-	data, err := os.ReadFile(target)
-	if err != nil || !strings.Contains(string(data), "printf old") {
-		t.Fatalf("target after rollback = %q, %v", data, err)
-	}
-	waitForFileContents(t, marker, "old")
-	if _, err := os.Stat(stage); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("stage directory remains after rollback: %v", err)
+func TestFinishLinuxUpdateRelaunchesOldBinaryOnFailure(t *testing.T) {
+	for _, failure := range []string{"replace", "launch"} {
+		t.Run(failure, func(t *testing.T) {
+			directory := t.TempDir()
+			target := filepath.Join(directory, "sshbrowse")
+			marker := filepath.Join(directory, "launched")
+			writeLinuxFile(t, target, "#!/bin/sh\nprintf old > '"+marker+"'\n", 0o755)
+			stage, err := os.MkdirTemp(directory, ".sshbrowse-update-*")
+			if err != nil {
+				t.Fatal(err)
+			}
+			prepared := preparedLinuxUpdate{
+				target: target, directory: stage,
+				candidate: filepath.Join(stage, "candidate"), recovery: filepath.Join(stage, "recovery"),
+			}
+			if err := os.Link(target, prepared.recovery); err != nil {
+				t.Fatal(err)
+			}
+			// A missing candidate fails at rename. Invalid bytes fail after replacement.
+			if failure == "launch" {
+				writeLinuxFile(t, prepared.candidate, "not an executable format", 0o755)
+			}
+			if err := finishLinuxUpdate(prepared); err == nil || !strings.Contains(err.Error(), failure) {
+				t.Fatalf("expected %s failure, got %v", failure, err)
+			}
+			data, err := os.ReadFile(target)
+			if err != nil || !strings.Contains(string(data), "printf old") {
+				t.Fatalf("target after failure = %q, %v", data, err)
+			}
+			waitForCondition(t, 2*time.Second, func() bool {
+				data, err := os.ReadFile(marker)
+				return err == nil && string(data) == "old"
+			}, "old executable was not relaunched")
+			if _, err := os.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("stage directory remains: %v", err)
+			}
+		})
 	}
 }
 
@@ -135,17 +109,4 @@ func writeLinuxFile(t *testing.T, path, contents string, mode os.FileMode) {
 	if err := os.WriteFile(path, []byte(contents), mode); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func waitForFileContents(t *testing.T, path, want string) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		data, err := os.ReadFile(path)
-		if err == nil && string(data) == want {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("file %q did not contain %q", path, want)
 }

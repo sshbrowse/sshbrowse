@@ -14,25 +14,16 @@ func TestDelayedDeliveryBackpressuresLargeDarwinOutput(t *testing.T) {
 	release := make(chan struct{})
 	exited := make(chan int, 1)
 	var output bytes.Buffer
-	running, err := Start(Options{
-		Argv: []string{testShell(t), "-c", `yes | head -c 2097152; printf FINAL`},
-		Cols: 80,
-		Rows: 24,
-		OnData: func(chunk []byte) bool {
-			select {
-			case <-firstChunk:
-			default:
-				close(firstChunk)
-				<-release
-			}
-			_, _ = output.Write(chunk) // bytes.Buffer.Write cannot fail.
-			return true
-		},
-		OnExit: func(code int) { exited <- code },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	running := startTestSession(t, []string{testShell(t), "-c", `yes | head -c 2097152; printf FINAL`}, func(chunk []byte) bool {
+		select {
+		case <-firstChunk:
+		default:
+			close(firstChunk)
+			<-release
+		}
+		_, _ = output.Write(chunk) // bytes.Buffer.Write cannot fail.
+		return true
+	}, exited)
 	defer func() {
 		select {
 		case <-release:
@@ -95,22 +86,16 @@ func TestNaturalExitStopsHUPResistantPTYChild(t *testing.T) {
 	childReady := filepath.Join(t.TempDir(), "child-ready")
 	data := make(chan []byte, 16)
 	exited := make(chan int, 1)
-	running, err := startWithDrainLimit(Options{
-		Argv: []string{shell, "-c", `(trap '' HUP; : > "$1"; exec sleep 8) & child=$!; while [ ! -e "$1" ]; do sleep 0.01; done; printf 'CHILD:%s\nFINAL\n' "$child"; exit 0`, "sshbrowse-session-test", childReady},
-		Cols: 80,
-		Rows: 24,
-		OnData: func(chunk []byte) bool {
-			data <- append([]byte(nil), chunk...)
-			return true
-		},
-		OnExit: func(code int) { exited <- code },
-	}, 250*time.Millisecond)
+	running, err := startWithDrainLimit(testSessionOptions(
+		[]string{shell, "-c", `(trap '' HUP; : > "$1"; exec sleep 8) & child=$!; while [ ! -e "$1" ]; do sleep 0.01; done; printf 'CHILD:%s\nFINAL\n' "$child"; exit 0`, "sshbrowse-session-test", childReady},
+		testOutputHandler(data), exited,
+	), 250*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer running.Close()
 
-	output := waitForOutput(t, data, "", "FINAL", sessionTestTimeout, nil)
+	output := waitForOutput(t, data, "", "FINAL")
 	childPID, err := childPIDFromOutput(output)
 	if err != nil {
 		t.Fatal(err)

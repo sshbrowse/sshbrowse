@@ -30,19 +30,11 @@ func TestShutdownClosesElevenSessionsWithPendingOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 		open = append(open, managed)
-		deadline := time.Now().Add(time.Second)
-		for {
+		waitForCondition(t, time.Second, func() bool {
 			managed.delivery.mu.Lock()
-			pending := managed.delivery.awaiting != 0
-			managed.delivery.mu.Unlock()
-			if pending {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("session did not reach its pending output acknowledgement")
-			}
-			time.Sleep(time.Millisecond)
-		}
+			defer managed.delivery.mu.Unlock()
+			return managed.delivery.awaiting != 0
+		}, "session did not reach its pending output acknowledgement")
 	}
 	guard := NewQuitGuard(nil, sessions)
 	guard.confirmed.Store(true)

@@ -4,10 +4,12 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,6 +56,12 @@ func (r *retryTestRecorder) Done() <-chan struct{} {
 		r.done = make(chan struct{})
 	}
 	return r.done
+}
+
+func (r *retryTestRecorder) closeCallCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.closeCalls
 }
 
 func TestFailedSessionStartFinalizesAutomaticLog(t *testing.T) {
@@ -127,16 +135,10 @@ func TestAutomaticLoggingFailureDoesNotPreventSessionStart(t *testing.T) {
 }
 
 func TestAutomaticRecordingFinalizesWhenProcessExitsImmediately(t *testing.T) {
-	directory := t.TempDir()
-	store := profile.NewStore(filepath.Join(directory, "connections.json"))
-	if err := store.SaveLoggingSettings(profile.SessionLoggingSettings{
-		Directory: directory,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	store, directory := testLoggingStore(t)
 	sessions := NewSessions(nil, store)
-	finalStates := make(chan SessionLoggingState, 4)
-	sessions.loggingStateEmitter = func(state SessionLoggingState) { finalStates <- state }
+	var final SessionLoggingState
+	sessions.loggingStateEmitter = func(state SessionLoggingState) { final = state }
 	if err := sessions.start(1, session.Options{
 		Argv: []string{"/bin/sh", "-c", "printf 'automatic-start-output'; exit 0"},
 		Cols: 80,
@@ -144,32 +146,12 @@ func TestAutomaticRecordingFinalizesWhenProcessExitsImmediately(t *testing.T) {
 	}, "test", "ssh", true); err != nil {
 		t.Fatalf("start immediately exiting session: %v", err)
 	}
-	ackDeadline := time.Now().Add(time.Second)
-	for {
-		if err := sessions.AcknowledgeOutput(1, 1); err == nil {
-			break
-		}
-		if time.Now().After(ackDeadline) {
-			t.Fatal("first terminal output did not reach acknowledgement")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	for sessions.count() != 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if count := sessions.count(); count != 0 {
-		t.Fatalf("immediately exited process remains in session map: %d", count)
-	}
-	if _, err := sessions.lookup(1); err == nil {
-		t.Fatal("immediately exited process remains in the active session map")
-	}
-	var state SessionLoggingState
-	for len(finalStates) > 0 {
-		state = <-finalStates
-	}
-	if state.Active || state.Path == "" || state.Error != "" {
-		t.Fatalf("final logging state = %+v", state)
+	waitForCondition(t, time.Second, func() bool {
+		return sessions.AcknowledgeOutput(1, 1) == nil
+	}, "first terminal output did not reach acknowledgement")
+	waitForSessionStopped(t, sessions)
+	if final.Active || final.Path == "" || final.Error != "" {
+		t.Fatalf("final logging state = %+v", final)
 	}
 	logs, err := filepath.Glob(filepath.Join(directory, "*", "*.txt"))
 	if err != nil {
@@ -177,13 +159,6 @@ func TestAutomaticRecordingFinalizesWhenProcessExitsImmediately(t *testing.T) {
 	}
 	if len(logs) != 1 {
 		t.Fatalf("recording files = %v, want one finalized transcript", logs)
-	}
-	info, err := os.Stat(logs[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Size() == 0 {
-		t.Fatal("finalized transcript is empty")
 	}
 	content, err := os.ReadFile(logs[0])
 	if err != nil {
@@ -196,7 +171,7 @@ func TestAutomaticRecordingFinalizesWhenProcessExitsImmediately(t *testing.T) {
 	if err := startLoggingTestShell(sessions, 1, "local", false); err != nil {
 		t.Fatalf("reuse session id: %v", err)
 	}
-	state = liveLoggingState(t, sessions, 1)
+	state := liveLoggingState(t, sessions, 1)
 	if state.Path != "" || state.Error != "" || state.Active {
 		t.Fatalf("new session received stale logging state: %+v", state)
 	}
@@ -205,111 +180,66 @@ func TestAutomaticRecordingFinalizesWhenProcessExitsImmediately(t *testing.T) {
 	}
 }
 
-func TestTimedOutRecorderIsRetainedAndMustCloseBeforeRestart(t *testing.T) {
-	directory := t.TempDir()
-	store := profile.NewStore(filepath.Join(directory, "connections.json"))
-	sessions := NewSessions(nil, store)
-	first := &retryTestRecorder{
-		path:        filepath.Join(directory, "first.txt"),
-		closeErrors: []error{sessionlog.ErrCloseTimeout, sessionlog.ErrCloseTimeout, nil},
-	}
-	second := &retryTestRecorder{path: filepath.Join(directory, "second.txt")}
-	created := 0
-	sessions.makeRecorder = func(sessionlog.Options) (sessionRecorder, error) {
-		created++
-		if created == 1 {
-			return first, nil
-		}
-		return second, nil
-	}
-	if err := startLoggingTestShell(sessions, 1, "local", false); err != nil {
-		t.Fatal(err)
-	}
-	if state, err := sessions.StartLogging(1, 0); err != nil || !state.Active {
-		t.Fatalf("start first recording: state=%+v error=%v", state, err)
-	}
-	if state, err := sessions.StopLogging(1); !errors.Is(err, sessionlog.ErrCloseTimeout) || state.Active {
-		t.Fatalf("first stop: state=%+v error=%v", state, err)
-	}
-	managed, err := sessions.lookup(1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	managed.logging.mu.Lock()
-	retained := managed.logging.recorder == first
-	managed.logging.mu.Unlock()
-	if !retained {
-		t.Fatal("timed-out recorder handle was discarded")
-	}
-	if state, err := sessions.StartLogging(1, 0); !errors.Is(err, sessionlog.ErrCloseTimeout) || state.Active {
-		t.Fatalf("restart with an unfinalized recorder: state=%+v error=%v", state, err)
-	}
-	if created != 1 {
-		t.Fatalf("created %d additional recorders before prior close completed", created-1)
-	}
-	if state, err := sessions.StartLogging(1, 0); err != nil || !state.Active {
-		t.Fatalf("restart after close retry: state=%+v error=%v", state, err)
-	}
-	if created != 2 {
-		t.Fatalf("recorder factory calls = %d, want 2", created)
-	}
-	if _, err := sessions.StopLogging(1); err != nil {
-		t.Fatalf("stop replacement recorder: %v", err)
-	}
-	if err := sessions.Close(1); err != nil {
-		t.Fatalf("close shell session: %v", err)
-	}
-}
+func TestRestartWaitsForPreviousRecorder(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		retryError error
+		wantCloses int
+	}{
+		{"still closing", sessionlog.ErrCloseTimeout, 3},
+		{"footer write failed", errors.New("write session transcript footer: disk I/O error"), 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			directory := t.TempDir()
+			sessions := NewSessions(nil, profile.NewStore(filepath.Join(directory, "connections.json")))
+			first := &retryTestRecorder{
+				path:        filepath.Join(directory, "first.txt"),
+				closeErrors: []error{sessionlog.ErrCloseTimeout, tc.retryError},
+			}
+			second := &retryTestRecorder{path: filepath.Join(directory, "second.txt")}
+			created := 0
+			sessions.makeRecorder = func(sessionlog.Options) (sessionRecorder, error) {
+				created++
+				if created == 1 {
+					return first, nil
+				}
+				return second, nil
+			}
+			var published SessionLoggingState
+			sessions.loggingStateEmitter = func(state SessionLoggingState) { published = state }
+			if err := startLoggingTestShell(sessions, 1, "local", false); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := sessions.Close(1); err != nil {
+					t.Errorf("close shell session: %v", err)
+				}
+			})
+			if state, err := sessions.StartLogging(1, 0); err != nil || !state.Active {
+				t.Fatalf("start recording: %+v, %v", state, err)
+			}
+			if state, err := sessions.StopLogging(1); !errors.Is(err, sessionlog.ErrCloseTimeout) || state.Active {
+				t.Fatalf("first stop: %+v, %v", state, err)
+			}
 
-func TestRestartReportsPreviousRecorderFinalizationErrorBeforeRetry(t *testing.T) {
-	directory := t.TempDir()
-	sessions := NewSessions(nil, profile.NewStore(filepath.Join(directory, "connections.json")))
-	finalizationErr := errors.New("write session transcript footer: disk I/O error")
-	first := &retryTestRecorder{
-		path:        filepath.Join(directory, "first.txt"),
-		closeErrors: []error{sessionlog.ErrCloseTimeout, finalizationErr},
-	}
-	second := &retryTestRecorder{path: filepath.Join(directory, "second.txt")}
-	created := 0
-	sessions.makeRecorder = func(sessionlog.Options) (sessionRecorder, error) {
-		created++
-		if created == 1 {
-			return first, nil
-		}
-		return second, nil
-	}
-	if err := startLoggingTestShell(sessions, 1, "local", false); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := sessions.Close(1); err != nil {
-			t.Errorf("close shell session: %v", err)
-		}
-	})
-	if _, err := sessions.StartLogging(1, 0); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sessions.StopLogging(1); !errors.Is(err, sessionlog.ErrCloseTimeout) {
-		t.Fatalf("first stop: %v", err)
-	}
-
-	var published SessionLoggingState
-	sessions.loggingStateEmitter = func(state SessionLoggingState) { published = state }
-	state, err := sessions.StartLogging(1, 0)
-	if !errors.Is(err, finalizationErr) || state.Active || state.Error != finalizationErr.Error() || state.Path != first.path {
-		t.Fatalf("restart hid previous finalization failure: state=%+v error=%v", state, err)
-	}
-	if published != state {
-		t.Fatalf("published state=%+v, want %+v", published, state)
-	}
-	if created != 1 {
-		t.Fatalf("created %d recorders before reporting the previous failure", created)
-	}
-	if state, err := sessions.StartLogging(1, 0); err != nil || !state.Active || state.Error != "" || state.Path != second.path {
-		t.Fatalf("retry after reported failure: state=%+v error=%v", state, err)
-	}
-	if created != 2 || first.closeCalls != 2 {
-		t.Fatalf("recorder creations=%d previous close calls=%d, want 2 each", created, first.closeCalls)
+			state, err := sessions.StartLogging(1, 0)
+			if !errors.Is(err, tc.retryError) || state.Active || state.Error != tc.retryError.Error() || state.Path != first.path {
+				t.Fatalf("restart hid previous finalization failure: %+v, %v", state, err)
+			}
+			if published != state || created != 1 {
+				t.Fatalf("expected previous error before replacement: published=%+v, created=%d", published, created)
+			}
+			if state, err := sessions.StartLogging(1, 0); err != nil || !state.Active || state.Error != "" || state.Path != second.path {
+				t.Fatalf("restart after reported failure: %+v, %v", state, err)
+			}
+			// A timeout retains the handle for another close. A final error releases it.
+			if closes := first.closeCallCount(); created != 2 || closes != tc.wantCloses {
+				t.Fatalf("recorder creations=%d, previous closes=%d, want 2 and %d", created, closes, tc.wantCloses)
+			}
+			if _, err := sessions.StopLogging(1); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -351,10 +281,7 @@ func TestSessionCloseAndExitFinalizeRecorderOnce(t *testing.T) {
 	if state.Active || state.Error == "" {
 		t.Fatalf("terminal logging state = %+v", state)
 	}
-	recorder.mu.Lock()
-	closeCalls := recorder.closeCalls
-	recorder.mu.Unlock()
-	if closeCalls != 1 {
+	if closeCalls := recorder.closeCallCount(); closeCalls != 1 {
 		t.Fatalf("recorder close calls = %d, want 1", closeCalls)
 	}
 }
@@ -443,40 +370,22 @@ func liveLoggingState(t *testing.T, sessions *Sessions, id int) SessionLoggingSt
 
 func waitForSessionStopped(t *testing.T, sessions *Sessions) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for sessions.count() != 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if count := sessions.count(); count != 0 {
-		t.Fatalf("session count = %d, want 0", count)
-	}
+	waitForCondition(t, 3*time.Second, func() bool { return sessions.count() == 0 }, "session did not stop")
 }
 
 func waitForSetupCleared(t *testing.T, managed *managedSession) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	waitForCondition(t, 3*time.Second, func() bool {
 		managed.logging.mu.Lock()
-		pending := managed.logging.setup
-		managed.logging.mu.Unlock()
-		if pending == nil {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatal("recording setup remained pending")
+		defer managed.logging.mu.Unlock()
+		return managed.logging.setup == nil
+	}, "recording setup remained pending")
 }
 
 func waitForSetupSlotCount(t *testing.T, sessions *Sessions, want int) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if len(sessions.recordingSetupSlots) == want {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("setup slot count = %d, want %d", len(sessions.recordingSetupSlots), want)
+	waitForCondition(t, 3*time.Second, func() bool { return len(sessions.recordingSetupSlots) == want },
+		fmt.Sprintf("setup slot count did not reach %d", want))
 }
 
 func TestBlockedSettingsReadTimesOutAndLateSetupStaysBounded(t *testing.T) {
@@ -592,14 +501,9 @@ func TestAutomaticSetupTimeoutAllowsTerminalAndLateRetry(t *testing.T) {
 		done:         make(chan struct{}),
 	}
 	retry := &retryTestRecorder{path: filepath.Join(directory, "retry.txt")}
-	var factoryMu sync.Mutex
-	factoryCalls := 0
+	var factoryCalls atomic.Int32
 	sessions.makeRecorder = func(sessionlog.Options) (sessionRecorder, error) {
-		factoryMu.Lock()
-		factoryCalls++
-		call := factoryCalls
-		factoryMu.Unlock()
-		if call == 1 {
+		if factoryCalls.Add(1) == 1 {
 			close(newEntered)
 			<-releaseNew
 			return late, nil
@@ -632,9 +536,7 @@ func TestAutomaticSetupTimeoutAllowsTerminalAndLateRetry(t *testing.T) {
 	if _, err := sessions.StartLogging(1, 0); err == nil || !strings.Contains(err.Error(), "pending") {
 		t.Fatalf("retry while first factory was pending: %v", err)
 	}
-	factoryMu.Lock()
-	callsWhilePending := factoryCalls
-	factoryMu.Unlock()
+	callsWhilePending := factoryCalls.Load()
 	if callsWhilePending != 1 {
 		t.Fatalf("recorder factory calls while setup pending = %d, want 1", callsWhilePending)
 	}
@@ -662,9 +564,7 @@ func TestAutomaticSetupTimeoutAllowsTerminalAndLateRetry(t *testing.T) {
 	if err != nil || !state.Active {
 		t.Fatalf("retry after late writer completion: state=%+v error=%v", state, err)
 	}
-	factoryMu.Lock()
-	callsAfterRetry := factoryCalls
-	factoryMu.Unlock()
+	callsAfterRetry := factoryCalls.Load()
 	if callsAfterRetry != 2 {
 		t.Fatalf("recorder factory calls after retry = %d, want 2", callsAfterRetry)
 	}
@@ -750,22 +650,8 @@ func TestCloseDoesNotWaitForBlockedRecorderFactory(t *testing.T) {
 	}
 	close(releaseNew)
 	waitForSessionStopped(t, sessions)
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		late.mu.Lock()
-		closed := late.closeCalls
-		late.mu.Unlock()
-		if closed == 1 {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
-	late.mu.Lock()
-	closeCalls := late.closeCalls
-	late.mu.Unlock()
-	if closeCalls != 1 {
-		t.Fatalf("late recorder close calls = %d, want 1", closeCalls)
-	}
+	waitForCondition(t, time.Second, func() bool { return late.closeCallCount() == 1 },
+		"late recorder was not closed")
 }
 
 func TestShutdownCancelsPendingRecorderSetup(t *testing.T) {
@@ -804,17 +690,8 @@ func TestShutdownCancelsPendingRecorderSetup(t *testing.T) {
 		t.Fatalf("pending logging owners after failed shutdown start = %d, want 0", countStartingSessions(sessions))
 	}
 	close(releaseNew)
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		late.mu.Lock()
-		closed := late.closeCalls
-		late.mu.Unlock()
-		if closed == 1 {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatal("late recorder was not closed after shutdown")
+	waitForCondition(t, time.Second, func() bool { return late.closeCallCount() == 1 },
+		"late recorder was not closed after shutdown")
 }
 
 func TestSessionLimitCountsActiveAndStartingIDs(t *testing.T) {
@@ -911,12 +788,14 @@ func TestRecorderFailureCannotEmitBeforeStaleActiveState(t *testing.T) {
 		managed.logging.eventMu.Unlock()
 		t.Fatal("recorder became active before it could serialize its state event")
 	}
+	errorStarted := make(chan struct{})
 	errorDone := make(chan struct{})
 	go func() {
+		close(errorStarted)
 		onError(errors.New("recording write failed"))
 		close(errorDone)
 	}()
-	time.Sleep(10 * time.Millisecond)
+	<-errorStarted
 	managed.logging.eventMu.Unlock()
 	select {
 	case <-startResult:
@@ -951,63 +830,33 @@ func TestRecorderFailureCannotEmitBeforeStaleActiveState(t *testing.T) {
 }
 
 func TestCloseAfterExitIsIdempotentAndEmitsFinalError(t *testing.T) {
-	sessions := NewSessions(nil, nil)
-	events := make(chan SessionLoggingState, 4)
-	sessions.loggingStateEmitter = func(state SessionLoggingState) { events <- state }
-	if err := sessions.start(4, session.Options{
-		Argv: []string{"/bin/sh", "-c", "exit 0"},
-		Cols: 80,
-		Rows: 24,
-	}, "test", "local", false); err != nil {
-		t.Fatal(err)
-	}
-	waitForSessionStopped(t, sessions)
-	if err := sessions.Close(4); err != nil {
-		t.Fatalf("close after successful natural exit: %v", err)
-	}
-	if err := sessions.Close(4); err != nil {
-		t.Fatalf("repeat close after natural exit: %v", err)
-	}
-
-	if err := sessions.start(5, session.Options{
-		Argv: []string{"/bin/sh", "-c", "sleep 0.05"},
-		Cols: 80,
-		Rows: 24,
-	}, "test", "local", false); err != nil {
-		t.Fatal(err)
-	}
-	managed, err := sessions.lookup(5)
-	if err != nil {
-		t.Fatal(err)
-	}
+	store, _ := testLoggingStore(t)
+	sessions := NewSessions(nil, store)
 	finalErr := errors.New("recording finalization failed")
 	recorder := &retryTestRecorder{closeErrors: []error{finalErr}}
-	managed.logging.mu.Lock()
-	managed.logging.recorder = recorder
-	managed.logging.state.Active = true
-	managed.logging.mu.Unlock()
-	waitForSessionStopped(t, sessions)
-
-	seenFinalError := false
-	for len(events) > 0 {
-		event := <-events
-		if event.ID == 5 && event.Error == finalErr.Error() {
-			seenFinalError = true
+	// Automatic setup installs the recorder before the process can exit.
+	sessions.makeRecorder = func(sessionlog.Options) (sessionRecorder, error) { return recorder, nil }
+	var final SessionLoggingState
+	sessions.loggingStateEmitter = func(state SessionLoggingState) { final = state }
+	for _, automatic := range []bool{false, true} {
+		if err := sessions.start(5, session.Options{
+			Argv: []string{"/bin/sh", "-c", "exit 0"},
+			Cols: 80, Rows: 24,
+		}, "test", "local", automatic); err != nil {
+			t.Fatal(err)
+		}
+		// Finalization publishes the event before removing the session.
+		waitForSessionStopped(t, sessions)
+		if automatic && (final.ID != 5 || final.Active || final.Error != finalErr.Error()) {
+			t.Fatalf("natural-exit logging event = %+v, want finalization error", final)
+		}
+		for range 2 {
+			if err := sessions.Close(5); err != nil {
+				t.Fatalf("close after natural exit: %v", err)
+			}
 		}
 	}
-	if !seenFinalError {
-		t.Fatal("natural exit did not emit the recording finalization error")
-	}
-	if err := sessions.Close(5); err != nil {
-		t.Fatalf("close after natural exit with finalization error: %v", err)
-	}
-	if err := sessions.Close(5); err != nil {
-		t.Fatalf("repeat close after natural exit: %v", err)
-	}
-	recorder.mu.Lock()
-	closeCalls := recorder.closeCalls
-	recorder.mu.Unlock()
-	if closeCalls != 1 {
+	if closeCalls := recorder.closeCallCount(); closeCalls != 1 {
 		t.Fatalf("natural-exit recorder close calls = %d, want 1", closeCalls)
 	}
 }

@@ -50,13 +50,7 @@ func TestSavedJumpAgentAuthentication(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	var processes []*integrationProcess
-	defer func() {
-		for _, process := range processes {
-			process.wait(t)
-		}
-		cancel()
-	}()
+	defer cancel()
 
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
@@ -71,11 +65,6 @@ func TestSavedJumpAgentAuthentication(t *testing.T) {
 	jumpPrivate, jumpPublic := generateIntegrationKey(t, ctx, sshKeygenPath, root, "jump")
 	targetPrivate, targetPublic := generateIntegrationKey(t, ctx, sshKeygenPath, root, "target")
 	hostPrivate, hostPublic := generateIntegrationKey(t, ctx, sshKeygenPath, root, "host")
-
-	jumpAuthorizedKeys := filepath.Join(root, "jump_authorized_keys")
-	targetAuthorizedKeys := filepath.Join(root, "target_authorized_keys")
-	copyIntegrationFile(t, jumpPublic, jumpAuthorizedKeys, 0600)
-	copyIntegrationFile(t, targetPublic, targetAuthorizedKeys, 0600)
 
 	jumpPort, targetPort := integrationPorts(t)
 	knownHosts := filepath.Join(root, "known_hosts")
@@ -117,7 +106,7 @@ func TestSavedJumpAgentAuthentication(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(socketDirectory) })
 	jumpSocket := filepath.Join(socketDirectory, "a.sock")
-	agentProcess := startIntegrationProcess(t, &processes, sshAgentPath, "-D", "-a", jumpSocket)
+	agentProcess := startIntegrationProcess(t, sshAgentPath, "-D", "-a", jumpSocket)
 	if err := waitForAgent(ctx, sshAddPath, jumpSocket, agentProcess); err != nil {
 		t.Fatalf("wait for isolated ssh-agent: %v", err)
 	}
@@ -134,17 +123,9 @@ func TestSavedJumpAgentAuthentication(t *testing.T) {
 		}
 	}
 
-	jumpConfig := integrationSSHDConfig(root, "jump", jumpPort, hostPrivate, jumpAuthorizedKeys, currentUser.Username, targetPort)
-	targetConfig := integrationSSHDConfig(root, "target", targetPort, hostPrivate, targetAuthorizedKeys, currentUser.Username, 0)
-	var jumpServer, targetServer *integrationProcess
-	for _, fixture := range []struct {
-		name   string
-		config string
-	}{
-		{name: "jump", config: jumpConfig},
-		{name: "target", config: targetConfig},
-	} {
-		name, config := fixture.name, fixture.config
+	startServer := func(name string, port int, publicKey string, permitOpen int) {
+		t.Helper()
+		config := integrationSSHDConfig(root, name, port, hostPrivate, publicKey, currentUser.Username, permitOpen)
 		configPath := filepath.Join(root, name+"_sshd_config")
 		if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
 			t.Fatal(err)
@@ -152,19 +133,13 @@ func TestSavedJumpAgentAuthentication(t *testing.T) {
 		if output, err := runIntegrationCommand(ctx, nil, sshdPath, "-t", "-f", configPath); err != nil {
 			t.Fatalf("validate temporary %s sshd config: %v (%s)", name, err, safeCommandOutput(output))
 		}
-		server := startIntegrationProcess(t, &processes, sshdPath, "-D", "-e", "-f", configPath)
-		if name == "jump" {
-			jumpServer = server
-		} else {
-			targetServer = server
+		server := startIntegrationProcess(t, sshdPath, "-D", "-e", "-f", configPath)
+		if err := waitForListener(ctx, port, server); err != nil {
+			t.Fatalf("wait for temporary %s sshd: %v", name, err)
 		}
 	}
-	if err := waitForListener(ctx, jumpPort, jumpServer); err != nil {
-		t.Fatalf("wait for temporary jump sshd: %v", err)
-	}
-	if err := waitForListener(ctx, targetPort, targetServer); err != nil {
-		t.Fatalf("wait for temporary target sshd: %v", err)
-	}
+	startServer("target", targetPort, targetPublic, 0)
+	startServer("jump", jumpPort, jumpPublic, targetPort)
 
 	jump := profile.Connection{
 		ID:           "jump",
@@ -187,14 +162,7 @@ func TestSavedJumpAgentAuthentication(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build SSH argv: %v", err)
 	}
-	sshArgv = insertOptions(sshArgv,
-		"-o", "BatchMode=yes",
-		"-o", "ConnectTimeout=5",
-		"-o", "IdentitiesOnly=yes",
-		"-o", "StrictHostKeyChecking=yes",
-		"-o", "UserKnownHostsFile="+knownHosts,
-		"-o", "UpdateHostKeys=no",
-	)
+	// Both clients use the isolated config above, including the host-key policy.
 	sshArgv = append(sshArgv, "printf sshbrowse-agent-authenticated")
 	sshOutput, err := runIntegrationCommand(ctx, isolatedSSHEnv(home, jumpSocket), sshArgv[0], sshArgv[1:]...)
 	if err != nil {
@@ -208,17 +176,7 @@ func TestSavedJumpAgentAuthentication(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build SFTP argv: %v", err)
 	}
-	sftpArgv = insertOptions(sftpArgv,
-		"-S", SSHPath,
-		"-F", filepath.Join(sshHome, "config"),
-		"-b", "-",
-		"-o", "BatchMode=yes",
-		"-o", "ConnectTimeout=5",
-		"-o", "IdentitiesOnly=yes",
-		"-o", "StrictHostKeyChecking=yes",
-		"-o", "UserKnownHostsFile="+knownHosts,
-		"-o", "UpdateHostKeys=no",
-	)
+	sftpArgv = insertOptions(sftpArgv, "-S", SSHPath, "-F", filepath.Join(sshHome, "config"), "-b", "-")
 	sftpOutput, err := runIntegrationCommandWithInput(ctx, isolatedSSHEnv(home, jumpSocket), strings.NewReader("pwd\n"), sftpArgv[0], sftpArgv[1:]...)
 	if err != nil {
 		t.Fatalf("SFTP through saved jump failed: %v (%s)", err, safeCommandOutput(sftpOutput))
@@ -226,7 +184,6 @@ func TestSavedJumpAgentAuthentication(t *testing.T) {
 	if !bytes.Contains(sftpOutput, []byte("Remote working directory:")) {
 		t.Fatalf("SFTP through saved jump did not run the batch command: %s", safeCommandOutput(sftpOutput))
 	}
-
 }
 
 type integrationProcess struct {
@@ -252,17 +209,6 @@ func generateIntegrationKey(t *testing.T, ctx context.Context, keygen, directory
 		t.Fatalf("generate temporary %s key: %v (%s)", name, err, safeCommandOutput(output))
 	}
 	return privateKey, privateKey + ".pub"
-}
-
-func copyIntegrationFile(t *testing.T, source, destination string, mode os.FileMode) {
-	t.Helper()
-	data, err := os.ReadFile(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(destination, data, mode); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func integrationPorts(t *testing.T) (int, int) {
@@ -330,9 +276,9 @@ func integrationSSHDConfig(directory, name string, port int, hostKey, authorized
 	return strings.Join(lines, "\n") + "\n"
 }
 
-func startIntegrationProcess(t *testing.T, processes *[]*integrationProcess, executable string, args ...string) *integrationProcess {
+func startIntegrationProcess(t *testing.T, executable string, args ...string) *integrationProcess {
 	t.Helper()
-	stderr := newLimitedBuffer()
+	stderr := &limitedBuffer{}
 	cmd := exec.Command(executable, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Bound pipe draining if a server child outlives its parent.
@@ -342,7 +288,7 @@ func startIntegrationProcess(t *testing.T, processes *[]*integrationProcess, exe
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start local OpenSSH fixture process %q: %v", filepath.Base(executable), err)
 	}
-	*processes = append(*processes, process)
+	t.Cleanup(func() { process.wait(t) })
 	go func() {
 		process.waitErr = cmd.Wait()
 		close(process.done)
@@ -439,7 +385,7 @@ func runIntegrationCommand(ctx context.Context, environment []string, executable
 }
 
 func runIntegrationCommandWithInput(ctx context.Context, environment []string, input *strings.Reader, executable string, args ...string) ([]byte, error) {
-	output := newLimitedBuffer()
+	output := &limitedBuffer{}
 	cmd := exec.Command(executable, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Bound pipe draining if a server child outlives its parent.
@@ -488,10 +434,6 @@ func safeCommandOutput(output []byte) string {
 type limitedBuffer struct {
 	mu     sync.Mutex
 	buffer bytes.Buffer
-}
-
-func newLimitedBuffer() *limitedBuffer {
-	return &limitedBuffer{}
 }
 
 func (b *limitedBuffer) Write(data []byte) (int, error) {

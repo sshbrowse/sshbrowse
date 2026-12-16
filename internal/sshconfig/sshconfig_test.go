@@ -3,7 +3,6 @@ package sshconfig
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +19,7 @@ func TestScanFixture(t *testing.T) {
 	if len(result.Warnings) != 0 {
 		t.Fatalf("unexpected warnings: %v", result.Warnings)
 	}
-	if aliases := candidateAliases(result.Candidates); !reflect.DeepEqual(aliases, []string{"nested", "first", "alpha", "beta"}) {
+	if aliases := candidateAliases(result.Candidates); !slices.Equal(aliases, []string{"nested", "first", "alpha", "beta"}) {
 		t.Fatalf("aliases = %v", aliases)
 	}
 	alpha := result.Candidates[2]
@@ -31,7 +30,7 @@ func TestScanFixture(t *testing.T) {
 
 func TestWildcardsAndNegationsAreNotAliases(t *testing.T) {
 	result := Scan(writeConfig(t, "Host * !prod-jump\nHost *-jump 10.86.*\nHost lab-1 lab-?\n"), Options{})
-	if aliases := candidateAliases(result.Candidates); !reflect.DeepEqual(aliases, []string{"lab-1"}) {
+	if aliases := candidateAliases(result.Candidates); !slices.Equal(aliases, []string{"lab-1"}) {
 		t.Fatalf("aliases = %v", aliases)
 	}
 }
@@ -40,7 +39,7 @@ func TestRepeatedAliasIsListedOnceAtFirstDeclaration(t *testing.T) {
 	path := writeConfig(t, "Host leaf-1\n HostName 192.0.2.11\nHost LEAF-1 leaf-2\n User network\n")
 	result := Scan(path, Options{})
 	want := []Candidate{{Alias: "leaf-1", Source: path, Line: 1}, {Alias: "leaf-2", Source: path, Line: 3}}
-	if !reflect.DeepEqual(result.Candidates, want) {
+	if !slices.Equal(result.Candidates, want) {
 		t.Fatalf("candidates = %+v, want %+v", result.Candidates, want)
 	}
 }
@@ -50,14 +49,14 @@ func TestIncludeInsideHostBlockIsFollowed(t *testing.T) {
 	writeFile(t, filepath.Join(directory, "config"), "Host outer\n Include child\n")
 	writeFile(t, filepath.Join(directory, "child"), "Host inner\n")
 	result := Scan(filepath.Join(directory, "config"), Options{HomeDir: home})
-	if aliases := candidateAliases(result.Candidates); !reflect.DeepEqual(aliases, []string{"outer", "inner"}) {
+	if aliases := candidateAliases(result.Candidates); !slices.Equal(aliases, []string{"outer", "inner"}) {
 		t.Fatalf("aliases = %v, warnings = %v", aliases, result.Warnings)
 	}
 }
 
 func TestUnterminatedQuoteWarnsAndParsingContinues(t *testing.T) {
 	result := Scan(writeConfig(t, "Host \"broken\nHost fine\n"), Options{})
-	if aliases := candidateAliases(result.Candidates); !reflect.DeepEqual(aliases, []string{"fine"}) {
+	if aliases := candidateAliases(result.Candidates); !slices.Equal(aliases, []string{"fine"}) {
 		t.Fatalf("aliases = %v", aliases)
 	}
 	if !hasWarning(result.Warnings, "unterminated quoted value") {
@@ -73,7 +72,7 @@ func TestIncludeCycleWarnsAndMissingFileIsSilent(t *testing.T) {
 	writeFile(t, child, "Include config\nHost child\n")
 
 	result := Scan(root, Options{HomeDir: home})
-	if aliases := candidateAliases(result.Candidates); !reflect.DeepEqual(aliases, []string{"child", "root"}) {
+	if aliases := candidateAliases(result.Candidates); !slices.Equal(aliases, []string{"child", "root"}) {
 		t.Fatalf("candidates = %v", aliases)
 	}
 	if !hasWarning(result.Warnings, "include cycle") || hasWarning(result.Warnings, "missing") {
@@ -84,7 +83,7 @@ func TestIncludeCycleWarnsAndMissingFileIsSilent(t *testing.T) {
 func TestIncludePathForms(t *testing.T) {
 	home, sshDir := sshHome(t)
 	homeInclude := filepath.Join(home, "home.conf")
-	absoluteInclude := filepath.Join(t.TempDir(), "absolute.conf")
+	absoluteInclude := filepath.Join(t.TempDir(), "absolute include.conf")
 	relativeInclude := filepath.Join(sshDir, "relative.conf")
 	writeFile(t, homeInclude, "Host home\n")
 	writeFile(t, absoluteInclude, "Host absolute\n")
@@ -99,12 +98,12 @@ func TestIncludePathForms(t *testing.T) {
 	writeFile(t, root, "Include ~/home.conf \""+absoluteIncludeToken+"\" relative.conf\n")
 
 	result := Scan(root, Options{HomeDir: home})
-	if aliases := candidateAliases(result.Candidates); !reflect.DeepEqual(aliases, []string{"home", "absolute", "relative"}) {
+	if aliases := candidateAliases(result.Candidates); !slices.Equal(aliases, []string{"home", "absolute", "relative"}) {
 		t.Fatalf("candidates = %v, warnings = %v", aliases, result.Warnings)
 	}
 
 	withoutHome := Scan(root, Options{})
-	if aliases := candidateAliases(withoutHome.Candidates); !reflect.DeepEqual(aliases, []string{"absolute"}) {
+	if aliases := candidateAliases(withoutHome.Candidates); !slices.Equal(aliases, []string{"absolute"}) {
 		t.Fatalf("candidates without home = %v", aliases)
 	}
 	if !hasWarning(withoutHome.Warnings, "home directory is unavailable") {
@@ -113,34 +112,25 @@ func TestIncludePathForms(t *testing.T) {
 }
 
 func TestConfiguredBounds(t *testing.T) {
-	t.Run("depth", func(t *testing.T) {
-		home, directory := sshHome(t)
-		writeFile(t, filepath.Join(directory, "config"), "Include one\nHost root\n")
-		writeFile(t, filepath.Join(directory, "one"), "Include two\nHost one\n")
-		writeFile(t, filepath.Join(directory, "two"), "Host two\n")
-		result := Scan(filepath.Join(directory, "config"), Options{HomeDir: home, MaxIncludeDepth: 1})
-		if !hasWarning(result.Warnings, "include depth") {
-			t.Fatalf("warnings = %v", result.Warnings)
+	home, directory := sshHome(t)
+	root := filepath.Join(directory, "config")
+	writeFile(t, root, "Include one\nHost root\n")
+	writeFile(t, filepath.Join(directory, "one"), "Include two\nHost one\n")
+	writeFile(t, filepath.Join(directory, "two"), "Host two\n")
+	for _, tc := range []struct {
+		options Options
+		warning string
+		want    []string
+	}{
+		{Options{HomeDir: home, MaxIncludeDepth: 1}, "include depth", []string{"one", "root"}},
+		{Options{HomeDir: home, MaxFiles: 2}, "file count", []string{"one", "root"}},
+		{Options{HomeDir: home, MaxFileSize: 8}, "size limit", nil},
+	} {
+		result := Scan(root, tc.options)
+		if !hasWarning(result.Warnings, tc.warning) || !slices.Equal(candidateAliases(result.Candidates), tc.want) {
+			t.Errorf("%s: %+v", tc.warning, result)
 		}
-	})
-
-	t.Run("files", func(t *testing.T) {
-		home, directory := sshHome(t)
-		writeFile(t, filepath.Join(directory, "config"), "Include one two\nHost root\n")
-		writeFile(t, filepath.Join(directory, "one"), "Host one\n")
-		writeFile(t, filepath.Join(directory, "two"), "Host two\n")
-		result := Scan(filepath.Join(directory, "config"), Options{HomeDir: home, MaxFiles: 2})
-		if !hasWarning(result.Warnings, "file count") {
-			t.Fatalf("warnings = %v", result.Warnings)
-		}
-	})
-
-	t.Run("size", func(t *testing.T) {
-		result := Scan(writeConfig(t, "Host far-too-large\n"), Options{MaxFileSize: 8})
-		if !hasWarning(result.Warnings, "size limit") || len(result.Candidates) != 0 {
-			t.Fatalf("result = %+v", result)
-		}
-	})
+	}
 }
 
 func TestSystemConfigurationIsNeverRead(t *testing.T) {

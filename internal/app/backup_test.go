@@ -43,6 +43,19 @@ func newTestBackup(t *testing.T) *Backup {
 	return NewBackup(profile.NewStore(path), path, nil)
 }
 
+func readRecovery(t *testing.T, path string) backupFile {
+	t.Helper()
+	data, err := readBackupFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recovery backupFile
+	if err := json.Unmarshal(data, &recovery); err != nil || recovery.Profile == nil {
+		t.Fatalf("invalid recovery backup: %v", err)
+	}
+	return recovery
+}
+
 func TestFirstImportCreatesPrivateConfigAndRecovery(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config", "sshbrowse", "connections.json")
 	b := NewBackup(profile.NewStore(path), path, nil)
@@ -61,12 +74,8 @@ func TestFirstImportCreatesPrivateConfigAndRecovery(t *testing.T) {
 	if info, err := os.Stat(filepath.Dir(path)); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o700) {
 		t.Fatal("first import did not create a private config directory")
 	}
-	data, err := readBackupFile(result.RecoveryPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var recovery backupFile
-	if err := json.Unmarshal(data, &recovery); err != nil || recovery.Profile == nil || len(recovery.Profile.Connections) != 0 {
+	recovery := readRecovery(t, result.RecoveryPath)
+	if len(recovery.Profile.Connections) != 0 {
 		t.Fatal("first import did not back up the empty setup")
 	}
 }
@@ -77,11 +86,7 @@ func TestRestoreRepairsBrokenCurrentRouting(t *testing.T) {
 	if err := os.WriteFile(b.storePath, broken, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	data, err := encodeBackup(profile.Snapshot{Connections: []profile.Connection{{ID: "healthy", Host: "healthy.invalid"}}, Folders: []string{}}, testBackupPreferences())
-	if err != nil {
-		t.Fatal(err)
-	}
-	preview, err := b.stage(data)
+	preview, err := b.stage(testImportBackup(t))
 	if err != nil {
 		t.Fatalf("broken current routing blocked preview: %v", err)
 	}
@@ -91,8 +96,8 @@ func TestRestoreRepairsBrokenCurrentRouting(t *testing.T) {
 	if _, err := b.Apply(preview.Token, false, testBackupPreferences()); err == nil {
 		t.Fatal("merge accepted broken current routing")
 	}
-	unchanged, _ := os.ReadFile(b.storePath)
-	if !bytes.Equal(unchanged, broken) {
+	unchanged, err := os.ReadFile(b.storePath)
+	if err != nil || !bytes.Equal(unchanged, broken) {
 		t.Fatal("rejected merge changed the current library")
 	}
 	result, err := b.Apply(preview.Token, true, testBackupPreferences())
@@ -100,15 +105,11 @@ func TestRestoreRepairsBrokenCurrentRouting(t *testing.T) {
 		t.Fatalf("restore failed: %v", err)
 	}
 	loaded, err := b.store.List()
-	if err != nil || len(loaded) != 1 || loaded[0].ID != "healthy" {
+	if err != nil || len(loaded) != 1 || loaded[0].ID != "example" {
 		t.Fatal("restore did not replace broken routing")
 	}
-	recovery, err := readBackupFile(result.RecoveryPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var previous backupFile
-	if err := json.Unmarshal(recovery, &previous); err != nil || len(previous.Profile.Connections) != 2 || previous.Profile.Connections[0].JumpConnectionID != "b" {
+	previous := readRecovery(t, result.RecoveryPath)
+	if len(previous.Profile.Connections) != 2 || previous.Profile.Connections[0].JumpConnectionID != "b" {
 		t.Fatal("recovery did not preserve the original broken library")
 	}
 }
@@ -136,12 +137,8 @@ func TestBackupStageApplyAndRecovery(t *testing.T) {
 	if err != nil || loaded.Connections[0].ID != "imported" || !loaded.Onboarding.SSHConfigImportAnswered {
 		t.Fatalf("replacement failed: %v", err)
 	}
-	recovery, err := readBackupFile(result.RecoveryPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var parsed backupFile
-	if err := json.Unmarshal(recovery, &parsed); err != nil || parsed.Profile.Connections[0].ID != old.ID || !reflect.DeepEqual(parsed.Preferences, testBackupPreferences()) {
+	parsed := readRecovery(t, result.RecoveryPath)
+	if len(parsed.Profile.Connections) != 1 || parsed.Profile.Connections[0].ID != old.ID || !reflect.DeepEqual(parsed.Preferences, testBackupPreferences()) {
 		t.Fatal("recovery backup did not retain the previous setup")
 	}
 	if _, err := b.Apply(preview.Token, true, testBackupPreferences()); err == nil {
@@ -157,24 +154,42 @@ func TestRejectedBackupDoesNotChangeProfiles(t *testing.T) {
 	if _, err := b.store.Save(profile.Connection{Host: "existing.invalid"}); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := os.ReadFile(b.storePath)
-	snapshot, _ := b.store.Snapshot()
-	valid, _ := encodeBackup(snapshot, testBackupPreferences())
-	cases := [][]byte{
-		[]byte(`{}`),
-		bytes.Replace(valid, []byte(`"version": 1`), []byte(`"version": 2`), 1),
-		append(append([]byte{}, valid...), []byte(`{}`)...),
-		[]byte(strings.Repeat(" ", maxBackupBytes+1)),
-		bytes.Replace(valid, []byte(`"sshbrowse.interface.scale": "1"`), []byte(`"sshbrowse.interface.scale": "9"`), 1),
+	before, err := os.ReadFile(b.storePath)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for i, data := range cases {
-		if _, err := b.stage(data); err == nil {
-			t.Errorf("case %d accepted", i)
+	valid := testImportBackup(t)
+	// Pad a valid document so only the size check can reject it.
+	cases := map[string][]byte{
+		"missing fields":      []byte(`{}`),
+		"unsupported version": bytes.Replace(valid, []byte(`"version": 1`), []byte(`"version": 2`), 1),
+		"extra document":      append(bytes.Clone(valid), '{', '}'),
+		"oversized":           append(bytes.Clone(valid), bytes.Repeat([]byte(" "), maxBackupBytes+1-len(valid))...),
+		"invalid preference":  bytes.Replace(valid, []byte(`"sshbrowse.interface.scale": "1"`), []byte(`"sshbrowse.interface.scale": "9"`), 1),
+	}
+	withProfile := func(raw string) []byte {
+		return []byte(fmt.Sprintf(`{"format":"sshbrowse-backup","version":1,"profile":%s}`, raw))
+	}
+	for _, raw := range []string{
+		`{}`, `{"folders":[]}`, `{"connections":[]}`,
+		`{"connections":null,"folders":[]}`, `{"connections":[],"folders":null}`,
+	} {
+		cases["incomplete profile "+raw] = withProfile(raw)
+	}
+	for name, data := range cases {
+		if _, err := b.stage(data); err == nil || b.pending != nil {
+			t.Fatalf("%s staged an import", name)
 		}
-		after, _ := os.ReadFile(b.storePath)
-		if !bytes.Equal(before, after) {
-			t.Fatalf("case %d changed the profile", i)
+		if after, err := os.ReadFile(b.storePath); err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("%s changed the profile: %v", name, err)
 		}
+		if _, err := os.Stat(b.recoveryPath()); !os.IsNotExist(err) {
+			t.Fatalf("%s wrote a recovery file", name)
+		}
+	}
+	empty := withProfile(`{"connections":[],"folders":[]}`)
+	if preview, err := b.stage(empty); err != nil || len(preview.Connections) != 0 || len(preview.Folders) != 0 {
+		t.Fatalf("empty backup rejected: %v", err)
 	}
 }
 
@@ -192,7 +207,10 @@ func TestBackupPreviewCancellationAndExpiry(t *testing.T) {
 	if _, err := b.Apply(preview.Token, false, testBackupPreferences()); err == nil {
 		t.Fatal("cancelled preview accepted")
 	}
-	preview, _ = b.stage(testImportBackup(t))
+	preview, err = b.stage(testImportBackup(t))
+	if err != nil {
+		t.Fatal(err)
+	}
 	b.pending.expires = time.Now().Add(-time.Second)
 	if _, err := b.Apply(preview.Token, false, testBackupPreferences()); err == nil {
 		t.Fatal("expired preview accepted")
@@ -270,45 +288,6 @@ func TestBackupExportProtectsCaseAliasesBeforeFilesExist(t *testing.T) {
 	}
 }
 
-func TestBackupRejectsMissingOrNullProfileArrays(t *testing.T) {
-	b := newTestBackup(t)
-	if _, err := b.store.Save(profile.Connection{Host: "saved.invalid"}); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(b.storePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	preferences, err := json.Marshal(testBackupPreferences())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, profileJSON := range []string{
-		`{}`, `{"folders":[]}`, `{"connections":[]}`,
-		`{"connections":null,"folders":[]}`, `{"connections":[],"folders":null}`,
-	} {
-		data := []byte(fmt.Sprintf(`{"format":"sshbrowse-backup","version":1,"profile":%s,"preferences":%s}`, profileJSON, preferences))
-		if _, err := b.stage(data); err == nil {
-			t.Fatalf("accepted incomplete profile: %s", profileJSON)
-		}
-		if b.pending != nil {
-			t.Fatal("invalid backup staged an import")
-		}
-	}
-	after, err := os.ReadFile(b.storePath)
-	if err != nil || !bytes.Equal(before, after) {
-		t.Fatal("rejected backup changed the current library")
-	}
-	if _, err := os.Stat(b.recoveryPath()); !os.IsNotExist(err) {
-		t.Fatal("rejected backup wrote a recovery file")
-	}
-	// Explicit empty arrays represent a valid backup of an empty setup.
-	data := []byte(fmt.Sprintf(`{"format":"sshbrowse-backup","version":1,"profile":{"connections":[],"folders":[]},"preferences":%s}`, preferences))
-	if preview, err := b.stage(data); err != nil || len(preview.Connections) != 0 || len(preview.Folders) != 0 {
-		t.Fatalf("empty backup rejected: %v", err)
-	}
-}
-
 func TestBackupPreviewMergeActionsMatchImport(t *testing.T) {
 	b := newTestBackup(t)
 	unchanged, err := b.store.Save(profile.Connection{Name: "Unchanged", Host: "same.invalid"})
@@ -328,13 +307,16 @@ func TestBackupPreviewMergeActionsMatchImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, _ := os.ReadFile(b.storePath)
+	before, err := os.ReadFile(b.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	preview, err := b.stage(data)
 	if err != nil || preview.MergeError != "" || !reflect.DeepEqual(preview.MergeActions, []string{"skip", "add", "copy"}) {
 		t.Fatalf("merge preview: %+v, %v", preview, err)
 	}
-	after, _ := os.ReadFile(b.storePath)
-	if !bytes.Equal(before, after) {
+	after, err := os.ReadFile(b.storePath)
+	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("preview changed saved connections")
 	}
 	result, err := b.Apply(preview.Token, false, testBackupPreferences())
@@ -364,12 +346,8 @@ func TestBackupWithoutPreferences(t *testing.T) {
 	if err != nil || result.Added != 1 {
 		t.Fatalf("connection-only import: %+v, %v", result, err)
 	}
-	recoveryData, err := readBackupFile(result.RecoveryPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var recovery backupFile
-	if err := json.Unmarshal(recoveryData, &recovery); err != nil || !reflect.DeepEqual(recovery.Preferences, testBackupPreferences()) {
+	recovery := readRecovery(t, result.RecoveryPath)
+	if !reflect.DeepEqual(recovery.Preferences, testBackupPreferences()) {
 		t.Fatal("connection-only import lost recovery preferences")
 	}
 	// Preferences remain complete and validated when a file includes them.

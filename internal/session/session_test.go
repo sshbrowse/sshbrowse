@@ -22,36 +22,16 @@ import (
 const sessionTestTimeout = 5 * time.Second
 
 func TestInteractiveSessionInputResizeOutputAndExit(t *testing.T) {
-	shell, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("sh is required for the local PTY test")
-	}
-
+	shell := testShell(t)
 	data := make(chan []byte, 32)
 	exited := make(chan int, 1)
-	running, err := Start(Options{
-		Argv: []string{shell, "-i"},
-		Cols: 80,
-		Rows: 24,
-		OnData: func(chunk []byte) bool {
-			data <- append([]byte(nil), chunk...)
-			return true
-		},
-		OnExit: func(exitCode int) { exited <- exitCode },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	running := startTestSession(t, []string{shell, "-i"}, testOutputHandler(data), exited)
 	defer running.Close()
 
-	output := waitForOutput(t, data, "", "READY", sessionTestTimeout, func() {
-		if err := running.Write([]byte("printf 'READY\\n'\n")); err != nil {
-			t.Fatalf("write startup command: %v", err)
-		}
-	})
-	if !strings.Contains(output, "READY") {
-		t.Fatalf("startup output %q does not contain READY", output)
+	if err := running.Write([]byte("printf 'READY\\n'\n")); err != nil {
+		t.Fatalf("write startup command: %v", err)
 	}
+	output := waitForOutput(t, data, "", "READY")
 
 	if err := running.Resize(100, 40); err != nil {
 		t.Fatalf("resize PTY: %v", err)
@@ -59,7 +39,7 @@ func TestInteractiveSessionInputResizeOutputAndExit(t *testing.T) {
 	if err := running.Write([]byte("printf 'INPUT:%s\\n' hello\nstty size\n")); err != nil {
 		t.Fatalf("write interactive commands: %v", err)
 	}
-	output = waitForOutput(t, data, output, "40 100", sessionTestTimeout, nil)
+	output = waitForOutput(t, data, output, "40 100")
 	if !strings.Contains(output, "INPUT:hello") {
 		t.Fatalf("interactive output %q does not contain INPUT:hello", output)
 	}
@@ -67,54 +47,28 @@ func TestInteractiveSessionInputResizeOutputAndExit(t *testing.T) {
 	if err := running.Write([]byte("exit\n")); err != nil {
 		t.Fatalf("write exit command: %v", err)
 	}
-	select {
-	case exitCode := <-exited:
-		if exitCode != 0 {
-			t.Fatalf("shell exit code = %d, want 0", exitCode)
-		}
-	case <-time.After(sessionTestTimeout):
-		t.Fatal("interactive shell did not exit")
+	if code := waitForTestExit(t, exited); code != 0 {
+		t.Fatalf("shell exit code = %d, want 0", code)
 	}
 }
 
 func TestCloseKillsRunningProcessGroupAndDrainsOutput(t *testing.T) {
-	shell, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("sh is required for the local PTY test")
-	}
-
+	shell := testShell(t)
 	childExitPath := filepath.Join(t.TempDir(), "child-exited")
 	data := make(chan []byte, 8)
 	exited := make(chan int, 1)
-	running, err := Start(Options{
-		Argv: []string{
-			shell,
-			"-c",
-			`printf RUNNING; (trap 'printf CHILD_EXITED > "$1"; exit 0' HUP TERM; printf 'CHILD_READY\n'; while :; do sleep 1; done) & child=$!; printf 'CHILD:%s\n' "$child"; wait "$child"`,
-			"sshbrowse-session-test",
-			childExitPath,
-		},
-		Cols: 80,
-		Rows: 24,
-		OnData: func(chunk []byte) bool {
-			data <- append([]byte(nil), chunk...)
-			return true
-		},
-		OnExit: func(exitCode int) { exited <- exitCode },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	closed := false
-	defer func() {
-		if !closed {
-			_ = running.Close()
-		}
-	}()
+	running := startTestSession(t, []string{
+		shell,
+		"-c",
+		`printf RUNNING; (trap 'printf CHILD_EXITED > "$1"; exit 0' HUP TERM; printf 'CHILD_READY\n'; while :; do sleep 1; done) & child=$!; printf 'CHILD:%s\n' "$child"; wait "$child"`,
+		"sshbrowse-session-test",
+		childExitPath,
+	}, testOutputHandler(data), exited)
+	t.Cleanup(func() { _ = running.Close() })
 
 	// The parent can report a PID before the child installs its signal trap.
-	output := waitForOutput(t, data, "", "CHILD_READY", sessionTestTimeout, nil)
-	output = waitForOutput(t, data, output, "CHILD:", sessionTestTimeout, nil)
+	output := waitForOutput(t, data, "", "CHILD_READY")
+	output = waitForOutput(t, data, output, "CHILD:")
 	childPID, err := childPIDFromOutput(output)
 	if err != nil {
 		t.Fatal(err)
@@ -122,12 +76,7 @@ func TestCloseKillsRunningProcessGroupAndDrainsOutput(t *testing.T) {
 	if err := running.Close(); err != nil {
 		t.Fatalf("close running session: %v", err)
 	}
-	closed = true
-	select {
-	case <-exited:
-	case <-time.After(sessionTestTimeout):
-		t.Fatal("closed session did not deliver its exit callback")
-	}
+	waitForTestExit(t, exited)
 	if running.cmd.ProcessState == nil {
 		t.Fatal("closed session process was not reaped")
 	}
@@ -136,35 +85,14 @@ func TestCloseKillsRunningProcessGroupAndDrainsOutput(t *testing.T) {
 }
 
 func TestSessionCanRestartAfterNaturalExit(t *testing.T) {
-	shell, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("sh is required for the local PTY test")
-	}
-
+	shell := testShell(t)
 	for _, marker := range []string{"FIRST", "SECOND"} {
 		data := make(chan []byte, 4)
 		exited := make(chan int, 1)
-		running, err := Start(Options{
-			Argv: []string{shell, "-c", "printf " + marker},
-			Cols: 80,
-			Rows: 24,
-			OnData: func(chunk []byte) bool {
-				data <- append([]byte(nil), chunk...)
-				return true
-			},
-			OnExit: func(exitCode int) { exited <- exitCode },
-		})
-		if err != nil {
-			t.Fatalf("start %s session: %v", marker, err)
-		}
-		waitForOutput(t, data, "", marker, sessionTestTimeout, nil)
-		select {
-		case exitCode := <-exited:
-			if exitCode != 0 {
-				t.Fatalf("%s session exit code = %d, want 0", marker, exitCode)
-			}
-		case <-time.After(sessionTestTimeout):
-			t.Fatalf("%s session did not exit", marker)
+		running := startTestSession(t, []string{shell, "-c", "printf " + marker}, testOutputHandler(data), exited)
+		waitForOutput(t, data, "", marker)
+		if code := waitForTestExit(t, exited); code != 0 {
+			t.Fatalf("%s session exit code = %d, want 0", marker, code)
 		}
 		if running.cmd.ProcessState == nil {
 			t.Fatalf("%s session process was not reaped", marker)
@@ -176,48 +104,25 @@ func TestSessionCanRestartAfterNaturalExit(t *testing.T) {
 }
 
 func TestNaturalExitDrainsOutputAfterDelayedAcknowledgement(t *testing.T) {
-	shell, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("sh is required for the local PTY test")
-	}
-
+	shell := testShell(t)
 	firstChunk := make(chan struct{})
 	release := make(chan struct{})
 	chunks := make(chan []byte, 8)
 	exited := make(chan int, 1)
-	running, err := Start(Options{
-		Argv: []string{shell, "-c", `printf 'FIRST\n'; read go; printf 'TRAILING\n'`},
-		Cols: 80,
-		Rows: 24,
-		OnData: func(chunk []byte) bool {
-			chunks <- append([]byte(nil), chunk...)
-			select {
-			case <-firstChunk:
-			default:
-				close(firstChunk)
-				<-release
-			}
-			return true
-		},
-		OnExit: func(exitCode int) { exited <- exitCode },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer running.Close()
-	defer func() {
+	running := startTestSession(t, []string{shell, "-c", `printf 'FIRST\n'; read go; printf 'TRAILING\n'`}, func(chunk []byte) bool {
+		chunks <- append([]byte(nil), chunk...)
 		select {
-		case <-release:
+		case <-firstChunk:
 		default:
-			close(release)
+			close(firstChunk)
+			<-release
 		}
-	}()
-
-	select {
-	case <-firstChunk:
-	case <-time.After(sessionTestTimeout):
-		t.Fatal("session did not deliver its first output chunk")
-	}
+		return true
+	}, exited)
+	defer running.Close()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	waitForTestChannel(t, firstChunk, "first output chunk")
 	if err := running.Write([]byte("go\n")); err != nil {
 		t.Fatalf("release shell output: %v", err)
 	}
@@ -231,15 +136,9 @@ func TestNaturalExitDrainsOutputAfterDelayedAcknowledgement(t *testing.T) {
 		t.Fatal("session exited before delayed output was acknowledged")
 	case <-time.After(2200 * time.Millisecond):
 	}
-	close(release)
-
-	select {
-	case exitCode := <-exited:
-		if exitCode != 0 {
-			t.Fatalf("shell exit code = %d, want 0", exitCode)
-		}
-	case <-time.After(sessionTestTimeout):
-		t.Fatal("session did not drain trailing output")
+	unblock()
+	if code := waitForTestExit(t, exited); code != 0 {
+		t.Fatalf("shell exit code = %d, want 0", code)
 	}
 	var output strings.Builder
 	chunkCount := len(chunks)
@@ -254,22 +153,25 @@ func TestNaturalExitDrainsOutputAfterDelayedAcknowledgement(t *testing.T) {
 	}
 }
 
-func TestNaturalExitDeadlineCancelsPendingDelivery(t *testing.T) {
-	shell := testShell(t)
+func startPendingDelivery(t *testing.T, command string, limit time.Duration) (*Session, <-chan int, <-chan struct{}) {
+	t.Helper()
 	pending := make(chan struct{})
 	released := make(chan struct{})
-	var releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { close(released) }) }
+	release := sync.OnceFunc(func() { close(released) })
 	exited := make(chan int, 1)
-	running, _ := startDrainTestSession(t, []string{shell, "-c", "printf READY"},
-		100*time.Millisecond, func([]byte) bool {
+	running, _ := startDrainTestSession(t, []string{testShell(t), "-c", command},
+		limit, func([]byte) bool {
 			close(pending)
 			<-released
 			return false
-		}, release, func(code int) { exited <- code })
+		}, release, exited)
 	t.Cleanup(release)
-
 	waitForTestChannel(t, pending, "pending output delivery")
+	return running, exited, released
+}
+
+func TestNaturalExitDeadlineCancelsPendingDelivery(t *testing.T) {
+	running, exited, released := startPendingDelivery(t, "printf READY", 100*time.Millisecond)
 	waitForParentExit(t, running)
 	if code := waitForTestExit(t, exited); code != 0 {
 		t.Fatalf("shell exit code = %d, want 0", code)
@@ -279,21 +181,7 @@ func TestNaturalExitDeadlineCancelsPendingDelivery(t *testing.T) {
 }
 
 func TestCloseCancelsPendingDeliveryPromptly(t *testing.T) {
-	shell := testShell(t)
-	pending := make(chan struct{})
-	released := make(chan struct{})
-	var releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { close(released) }) }
-	exited := make(chan int, 1)
-	running, _ := startDrainTestSession(t, []string{shell, "-c", "printf READY; exec sleep 30"},
-		drainTimeout, func([]byte) bool {
-			close(pending)
-			<-released
-			return false
-		}, release, func(code int) { exited <- code })
-	t.Cleanup(release)
-
-	waitForTestChannel(t, pending, "pending output delivery")
+	running, exited, released := startPendingDelivery(t, "printf READY; exec sleep 30", drainTimeout)
 	closed := make(chan error, 1)
 	go func() { closed <- running.Close() }()
 	select {
@@ -314,15 +202,8 @@ func TestCloseCancelsPendingDeliveryPromptly(t *testing.T) {
 func TestCloseReleasesPTYBeforeWaitingForResistantProcess(t *testing.T) {
 	ready := make(chan struct{}, 1)
 	exited := make(chan int, 1)
-	running, err := Start(Options{
-		Argv: []string{testShell(t), "-c", `trap '' HUP; printf READY; exec sleep 30`},
-		Cols: 80, Rows: 24,
-		OnData: func([]byte) bool { ready <- struct{}{}; return true },
-		OnExit: func(code int) { exited <- code },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	running := startTestSession(t, []string{testShell(t), "-c", `trap '' HUP; printf READY; exec sleep 30`},
+		func([]byte) bool { ready <- struct{}{}; return true }, exited)
 	t.Cleanup(func() { _ = running.Close() })
 	waitForTestChannel(t, ready, "resistant process readiness")
 	closed := make(chan error, 1)
@@ -359,21 +240,18 @@ func TestNaturalExitStopsPTYChildWithoutWaitingForDrainTimeout(t *testing.T) {
 	exited := make(chan int, 1)
 	running, slave := startDrainTestSession(t,
 		[]string{testShell(t), "-c", `(trap '' HUP; : > "$1"; exec sleep 30) & child=$!; while [ ! -e "$1" ]; do sleep 0.01; done; printf 'CHILD:%s\nREADY\n' "$child"; read finish; printf 'FINAL\n'`, "sshbrowse-session-test", childReady},
-		drainTimeout, func(chunk []byte) bool {
-			data <- append([]byte(nil), chunk...)
-			return true
-		}, nil, func(code int) { exited <- code })
+		drainTimeout, testOutputHandler(data), nil, exited)
 	if err := slave.Close(); err != nil {
 		t.Fatal(err)
 	}
-	output := waitForOutput(t, data, "", "READY", sessionTestTimeout, nil)
+	output := waitForOutput(t, data, "", "READY")
 	if err := running.Write([]byte("done\n")); err != nil {
 		t.Fatal(err)
 	}
 	if code := waitForTestExit(t, exited); code != 0 {
 		t.Fatalf("parent exit code = %d, want 0", code)
 	}
-	waitForOutput(t, data, output, "FINAL", sessionTestTimeout, nil)
+	waitForOutput(t, data, output, "FINAL")
 	assertTestSessionDrained(t, running)
 }
 
@@ -390,21 +268,11 @@ func TestCloseStopsOpenSSHProxyCommand(t *testing.T) {
 	exited := make(chan int, 1)
 	// The proxy only sleeps. No network connection, user SSH configuration,
 	// identity or known_hosts file is used for this placeholder destination.
-	running, err := Start(Options{
-		Argv: []string{ssh, "-F", "/dev/null", "-o", "BatchMode=yes", "-o",
-			"ProxyCommand=sh '" + strings.ReplaceAll(proxy, "'", "'\\''") + "'", "--", "target.invalid"},
-		Cols: 80, Rows: 24,
-		OnData: func(chunk []byte) bool {
-			data <- append([]byte(nil), chunk...)
-			return true
-		},
-		OnExit: func(code int) { exited <- code },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	running := startTestSession(t, []string{ssh, "-F", "/dev/null", "-o", "BatchMode=yes", "-o",
+		"ProxyCommand=sh '" + strings.ReplaceAll(proxy, "'", "'\\''") + "'", "--", "target.invalid"},
+		testOutputHandler(data), exited)
 	t.Cleanup(func() { _ = running.Close() })
-	waitForOutput(t, data, "", "PROXY_READY", sessionTestTimeout, nil)
+	waitForOutput(t, data, "", "PROXY_READY")
 	closed := make(chan error, 1)
 	go func() { closed <- running.Close() }()
 	select {
@@ -428,10 +296,30 @@ func testShell(t *testing.T) string {
 	return shell
 }
 
+func testSessionOptions(argv []string, onData func([]byte) bool, exited chan<- int) Options {
+	return Options{Argv: argv, Cols: 80, Rows: 24, OnData: onData, OnExit: func(code int) { exited <- code }}
+}
+
+func startTestSession(t *testing.T, argv []string, onData func([]byte) bool, exited chan<- int) *Session {
+	t.Helper()
+	running, err := Start(testSessionOptions(argv, onData, exited))
+	if err != nil {
+		t.Fatalf("start test session: %v", err)
+	}
+	return running
+}
+
+func testOutputHandler(data chan<- []byte) func([]byte) bool {
+	return func(chunk []byte) bool {
+		data <- append([]byte(nil), chunk...)
+		return true
+	}
+}
+
 // Keep the PTY slave open in the test process to model a writer that survives
 // the command without leaving an orphaned child process behind.
 func startDrainTestSession(t *testing.T, argv []string, limit time.Duration,
-	onData func([]byte) bool, cancelData func(), onExit func(int)) (*Session, *os.File) {
+	onData func([]byte) bool, cancelData func(), exited chan<- int) (*Session, *os.File) {
 	t.Helper()
 	master, slave, err := pty.Open()
 	if err != nil {
@@ -457,7 +345,7 @@ func startDrainTestSession(t *testing.T, argv []string, limit time.Duration,
 		exited:     make(chan struct{}),
 	}
 	go running.readLoop(onData)
-	go running.waitForExit(onExit)
+	go running.waitForExit(func(code int) { exited <- code })
 	t.Cleanup(func() {
 		_ = running.Close()
 		_ = slave.Close()
@@ -511,14 +399,11 @@ func assertTestSessionDrained(t *testing.T, running *Session) {
 	}
 }
 
-func waitForOutput(t *testing.T, data <-chan []byte, initial, want string, timeout time.Duration, before func()) string {
+func waitForOutput(t *testing.T, data <-chan []byte, initial, want string) string {
 	t.Helper()
 	var output bytes.Buffer
 	output.WriteString(initial)
-	if before != nil {
-		before()
-	}
-	deadline := time.NewTimer(timeout)
+	deadline := time.NewTimer(sessionTestTimeout)
 	defer deadline.Stop()
 	for {
 		if strings.Contains(output.String(), want) {

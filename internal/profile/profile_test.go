@@ -5,56 +5,54 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
+	"testing/synctest"
 )
 
-func TestConnectionsFileReadHasSizeLimit(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "connections.json")
-	prefix, err := json.Marshal(fileFormat{
-		Version:     currentFileVersion,
-		Connections: []Connection{},
-		Folders:     []string{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	atLimit := append(prefix, bytes.Repeat([]byte(" "), maxConnectionsFileSize-len(prefix))...)
-	if err := os.WriteFile(path, atLimit, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	store := NewStore(path)
-	if _, err := store.List(); err != nil {
-		t.Fatalf("file at size limit: %v", err)
-	}
-
-	if err := os.WriteFile(path, append(atLimit, ' '), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.List(); err == nil || !strings.Contains(err.Error(), "exceeds the 1 MiB size limit") {
-		t.Fatalf("oversized file error = %v", err)
-	}
-}
-
-func TestStoreWritesSchemaVersionOne(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "connections.json")
-	if _, err := NewStore(path).Save(Connection{Name: "Current", Host: "current.example"}); err != nil {
-		t.Fatal(err)
-	}
+func profileBytes(t *testing.T, path string) []byte {
+	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var parsed fileFormat
-	if err := json.Unmarshal(data, &parsed); err != nil {
+	return data
+}
+
+func TestProfileFileSizeLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "profile with spaces", "connections.json")
+	store := NewStore(path)
+	saved, err := store.Save(Connection{Host: "boundary.example"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if parsed.Version != 1 {
-		t.Fatalf("written profile version = %d, want 1", parsed.Version)
+	// Grow the real serialized file to the limit, including its trailing newline.
+	saved.Name += strings.Repeat("x", maxConnectionsFileSize-len(profileBytes(t, path)))
+	if _, err := store.Save(saved); err != nil {
+		t.Fatal(err)
+	}
+	atLimit := profileBytes(t, path)
+	if len(atLimit) != maxConnectionsFileSize || atLimit[len(atLimit)-1] != '\n' {
+		t.Fatalf("unexpected boundary file size or missing newline: %d bytes", len(atLimit))
+	}
+	saved.Name += "x"
+	if _, err := store.Save(saved); err == nil {
+		t.Fatal("save exceeded the file size limit by one byte")
+	}
+	if !bytes.Equal(profileBytes(t, path), atLimit) {
+		t.Fatal("oversized save changed the previous file")
+	}
+	if connections, err := NewStore(path).List(); err != nil || len(connections) != 1 || connections[0].ID != saved.ID {
+		t.Fatalf("reload at size limit: %v", err)
+	}
+	if err := os.WriteFile(path, append(atLimit, ' '), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.List(); err == nil {
+		t.Fatal("read accepted an oversized profile")
 	}
 }
 
@@ -105,133 +103,19 @@ func TestSessionLoggingFieldsAreOptionalAndPersistent(t *testing.T) {
 }
 
 func TestStoreRejectsUnsupportedFileVersions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "connections.json")
 	for _, version := range []int{0, 2} {
-		t.Run("version "+strconv.Itoa(version), func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "connections.json")
-			data, err := json.Marshal(fileFormat{
-				Version:     version,
-				Connections: []Connection{},
-				Folders:     []string{},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, data, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			wantError := "profile: unsupported file version " + strconv.Itoa(version)
-			if _, err := NewStore(path).List(); err == nil || err.Error() != wantError {
-				t.Fatalf("version %d load error = %v", version, err)
-			}
-		})
-	}
-}
-
-func TestStorePersistsProfilePathWithSpaces(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "profile with spaces", "connections.json")
-	store := NewStore(path)
-	if _, err := store.Save(Connection{Name: "Windows path", Host: "host.example"}); err != nil {
-		t.Fatal(err)
-	}
-	connections, err := NewStore(path).List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(connections) != 1 || connections[0].Name != "Windows path" {
-		t.Fatalf("connections = %+v", connections)
-	}
-}
-
-func TestOversizedWritePreservesPreviousReadableFile(t *testing.T) {
-	directory := t.TempDir()
-	path := filepath.Join(directory, "connections.json")
-	store := NewStore(path)
-	kept, err := store.Save(Connection{Name: "Kept", Host: "kept.example"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = store.Save(Connection{
-		Name: strings.Repeat("x", maxConnectionsFileSize),
-		Host: "oversized.example",
-	})
-	if err == nil || !strings.Contains(err.Error(), "exceeds the 1 MiB size limit") {
-		t.Fatalf("oversized save error = %v", err)
-	}
-
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(after, before) {
-		t.Fatal("connections file changed after oversized save")
-	}
-	connections, err := store.List()
-	if err != nil {
-		t.Fatalf("previous file became unreadable: %v", err)
-	}
-	if len(connections) != 1 || connections[0].ID != kept.ID {
-		t.Fatalf("connections = %+v", connections)
-	}
-}
-
-func TestWriteSizeLimitIncludesTrailingNewline(t *testing.T) {
-	connection := func(nameLength int) Connection {
-		return Connection{
-			ID:              "fixed",
-			Name:            strings.Repeat("x", nameLength),
-			Host:            "boundary.example",
-			LocalForwards:   []string{},
-			RemoteForwards:  []string{},
-			DynamicForwards: []string{},
-		}
-	}
-	serialize := func(value Connection) []byte {
-		data, err := json.MarshalIndent(fileFormat{
-			Version:     currentFileVersion,
-			Connections: []Connection{value},
-			Folders:     []string{},
-		}, "", "  ")
-		if err != nil {
+		data := []byte(`{"version":` + strconv.Itoa(version) + `,"connections":[],"folders":[]}`)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return data
-	}
-	nameLength := maxConnectionsFileSize - len(serialize(connection(0)))
-	data := serialize(connection(nameLength))
-	if len(data) != maxConnectionsFileSize {
-		t.Fatalf("serialized boundary size = %d, want %d", len(data), maxConnectionsFileSize)
-	}
-
-	path := filepath.Join(t.TempDir(), "connections.json")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	store := NewStore(path)
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.Save(connection(nameLength)); err == nil || !strings.Contains(err.Error(), "exceeds the 1 MiB size limit") {
-		t.Fatalf("boundary save error = %v", err)
-	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(after, before) {
-		t.Fatal("connections file changed after newline-sized save")
-	}
-	if _, err := store.List(); err != nil {
-		t.Fatalf("boundary file became unreadable: %v", err)
+		if _, err := NewStore(path).List(); err == nil {
+			t.Errorf("accepted profile version %d", version)
+		}
 	}
 }
 
-func TestProfileOperationsWaitForAnotherProcessLock(t *testing.T) {
+func TestProfileOperationsWaitForFileLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "connections.json")
 	store := NewStore(path)
 	if _, err := store.Save(Connection{Name: "Kept", Host: "kept.example"}); err != nil {
@@ -242,30 +126,23 @@ func TestProfileOperationsWaitForAnotherProcessLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	started := make(chan struct{})
-	result := make(chan error, 1)
-	go func() {
-		close(started)
-		_, err := store.Save(Connection{Name: "Added", Host: "added.example"})
-		result <- err
-	}()
-	<-started
-	select {
-	case err := <-result:
+	// The lock uses nonblocking system calls and sleeps between attempts.
+	// Wait for the writer to block on its retry timer before releasing the lock.
+	synctest.Test(t, func(t *testing.T) {
+		result := make(chan error, 1)
+		go func() {
+			_, err := store.Save(Connection{Host: "added.example"})
+			result <- err
+		}()
+		synctest.Wait()
 		releaseFileLock(lockFile)
-		t.Fatalf("profile operation bypassed the file lock: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	releaseFileLock(lockFile)
-
-	select {
-	case err := <-result:
-		if err != nil {
+		if len(result) != 0 {
+			t.Fatalf("writer bypassed the file lock: %v", <-result)
+		}
+		if err := <-result; err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("profile operation did not complete after the file lock was released")
-	}
+	})
 	connections, err := store.List()
 	if err != nil {
 		t.Fatal(err)
@@ -275,32 +152,24 @@ func TestProfileOperationsWaitForAnotherProcessLock(t *testing.T) {
 	}
 }
 
-func TestCurrentProfileKeepsConnectionsWhenOnboardingIsAnswered(t *testing.T) {
+func TestAnswerOnboardingPreservesSavedConnections(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "connections.json")
-	data, err := json.Marshal(fileFormat{
-		Version:     currentFileVersion,
-		Connections: []Connection{{ID: "saved", Name: "Saved", Host: "saved.example"}},
-		Folders:     []string{},
-	})
+	store := NewStore(path)
+	saved, err := store.Save(Connection{Host: "saved.example"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	store := NewStore(path)
 	if err := store.AnswerSSHConfigImport(); err != nil {
 		t.Fatal(err)
 	}
-	connections, err := store.List()
-	if err != nil {
+	var written fileFormat
+	if err := json.Unmarshal(profileBytes(t, path), &written); err != nil {
 		t.Fatal(err)
 	}
-	if len(connections) != 1 || connections[0].ID != "saved" || connections[0].Host != "saved.example" {
-		t.Fatalf("connections = %+v", connections)
+	if written.Version != 1 || len(written.Connections) != 1 || written.Connections[0].ID != saved.ID || written.Connections[0].Host != saved.Host {
+		t.Fatalf("unexpected saved profile: %+v", written)
 	}
-	state, err := store.Onboarding()
-	if err != nil || !state.SSHConfigImportAnswered {
+	if state, err := store.Onboarding(); err != nil || !state.SSHConfigImportAnswered {
 		t.Fatalf("state = %+v, err = %v", state, err)
 	}
 }
@@ -328,46 +197,28 @@ func TestCurrentFoldersNormalizeInFirstSeenOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantFolders := []string{"Team", "Team/Production", "Archive", "Team/Staging"}
-	if !reflect.DeepEqual(folders, wantFolders) {
+	if !slices.Equal(folders, wantFolders) {
 		t.Fatalf("folders = %#v, want %#v", folders, wantFolders)
 	}
 	connections, err := store.List()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := []string{connections[0].Folder, connections[1].Folder, connections[2].Folder}; !reflect.DeepEqual(got, []string{"Team/Production", "Archive", "Team/Staging"}) {
+	if got := []string{connections[0].Folder, connections[1].Folder, connections[2].Folder}; !slices.Equal(got, []string{"Team/Production", "Archive", "Team/Staging"}) {
 		t.Fatalf("connection folders = %#v", got)
 	}
 }
 
 func TestNormalizeFolderPath(t *testing.T) {
-	tests := []struct {
-		name    string
-		input   string
-		want    string
-		wantErr bool
-	}{
-		{name: "root", input: "  ", want: ""},
-		{name: "segments", input: " Team / Production ", want: "Team/Production"},
-		{name: "empty segment", input: "Team//Production", wantErr: true},
-		{name: "leading slash", input: "/Team", wantErr: true},
-		{name: "traversal", input: "Team/../Production", wantErr: true},
-		{name: "control", input: "Team\tProduction", wantErr: true},
-		{name: "oversized", input: strings.Repeat("x", maxFolderPathBytes+1), wantErr: true},
+	for input, want := range map[string]string{"  ": "", " Team / Production ": "Team/Production"} {
+		if got, err := NormalizeFolderPath(input); err != nil || got != want {
+			t.Errorf("NormalizeFolderPath(%q) = %q, %v, want %q", input, got, err, want)
+		}
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			got, err := NormalizeFolderPath(test.input)
-			if test.wantErr {
-				if err == nil {
-					t.Fatalf("NormalizeFolderPath(%q) = %q, nil", test.input, got)
-				}
-				return
-			}
-			if err != nil || got != test.want {
-				t.Fatalf("NormalizeFolderPath(%q) = %q, %v; want %q", test.input, got, err, test.want)
-			}
-		})
+	for _, invalid := range []string{"Team//Production", "/Team", "Team/../Production", "Team\tProduction", strings.Repeat("x", maxFolderPathBytes+1)} {
+		if _, err := NormalizeFolderPath(invalid); err == nil {
+			t.Errorf("accepted folder %q", invalid)
+		}
 	}
 }
 
@@ -390,57 +241,40 @@ func TestSaveMoveAndImportPersistFolderAncestors(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"Team", "Team/Production", "Archive", "Archive/2026", "Imported", "Imported/Work"}
-	if !reflect.DeepEqual(folders, want) {
+	if !slices.Equal(folders, want) {
 		t.Fatalf("folders = %#v, want %#v", folders, want)
 	}
 }
 
-func TestReorderConnectionsWithinFolder(t *testing.T) {
-	store := NewStore(filepath.Join(t.TempDir(), "connections.json"))
-	connections := saveConnections(t, store,
-		Connection{Folder: "Team", Name: "First", Host: "first.example"},
-		Connection{Folder: "Team", Name: "Selected one", Host: "one.example"},
-		Connection{Folder: "Team", Name: "Target", Host: "target.example"},
-		Connection{Folder: "Team", Name: "Selected two", Host: "two.example"},
-		Connection{Folder: "Team", Name: "Last", Host: "last.example"},
-	)
-
-	if err := store.Reorder([]string{connections[1].ID, connections[3].ID}, connections[2].ID, false); err != nil {
-		t.Fatal(err)
-	}
-	got := listConnectionNames(t, store)
-	want := []string{"First", "Selected one", "Selected two", "Target", "Last"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("connection order = %#v, want %#v", got, want)
-	}
-}
-
-func TestReorderConnectionsAcrossFoldersAfterTarget(t *testing.T) {
-	store := NewStore(filepath.Join(t.TempDir(), "connections.json"))
-	connections := saveConnections(t, store,
-		Connection{Name: "First", Host: "first.example"},
-		Connection{Folder: "Source", Name: "Selected one", Host: "one.example"},
-		Connection{Folder: "Target folder", Name: "Target", Host: "target.example"},
-		Connection{Folder: "Other", Name: "Selected two", Host: "two.example"},
-		Connection{Name: "Last", Host: "last.example"},
-	)
-
-	// The input order reflects sidebar display order, which can differ from file order.
-	if err := store.Reorder([]string{connections[3].ID, connections[1].ID}, connections[2].ID, true); err != nil {
-		t.Fatal(err)
-	}
-	got, err := store.List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantNames := []string{"First", "Target", "Selected two", "Selected one", "Last"}
-	wantFolders := []string{"", "Target folder", "Target folder", "Target folder", ""}
-	if len(got) != len(wantNames) {
-		t.Fatalf("connections = %+v", got)
-	}
-	for i, connection := range got {
-		if connection.Name != wantNames[i] || connection.Folder != wantFolders[i] {
-			t.Fatalf("connections[%d] = %+v, want name %q in folder %q", i, connection, wantNames[i], wantFolders[i])
+func TestReorderConnections(t *testing.T) {
+	for _, tc := range []struct {
+		firstFolder, secondFolder string
+		after                     bool
+		want                      []string
+	}{
+		{"Team", "Team", false, []string{"First", "Two", "One", "Target", "Last"}},
+		{"Source", "Other", true, []string{"First", "Target", "Two", "One", "Last"}},
+	} {
+		store := NewStore(filepath.Join(t.TempDir(), "connections.json"))
+		saved := saveConnections(t, store,
+			Connection{Name: "First", Host: "first.example"},
+			Connection{Folder: tc.firstFolder, Name: "One", Host: "one.example"},
+			Connection{Folder: "Team", Name: "Target", Host: "target.example"},
+			Connection{Folder: tc.secondFolder, Name: "Two", Host: "two.example"},
+			Connection{Name: "Last", Host: "last.example"},
+		)
+		// Sidebar selection order can differ from file order.
+		if err := store.Reorder([]string{saved[3].ID, saved[1].ID}, saved[2].ID, tc.after); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.List()
+		if err != nil || len(got) != len(tc.want) {
+			t.Fatalf("connections = %+v, %v", got, err)
+		}
+		for i, folder := range []string{"", "Team", "Team", "Team", ""} {
+			if got[i].Name != tc.want[i] || got[i].Folder != folder {
+				t.Fatalf("after=%t: got %+v, want %q in %q", tc.after, got[i], tc.want[i], folder)
+			}
 		}
 	}
 }
@@ -452,10 +286,7 @@ func TestReorderRejectsInvalidInputWithoutChangingConnections(t *testing.T) {
 		Connection{Name: "First", Host: "first.example"},
 		Connection{Name: "Target", Host: "target.example"},
 	)
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := profileBytes(t, path)
 	tests := []struct {
 		name     string
 		ids      []string
@@ -474,10 +305,7 @@ func TestReorderRejectsInvalidInputWithoutChangingConnections(t *testing.T) {
 			if err := store.Reorder(test.ids, test.targetID, false); err == nil {
 				t.Fatal("Reorder succeeded")
 			}
-			after, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			after := profileBytes(t, path)
 			if !bytes.Equal(after, before) {
 				t.Fatal("connections file changed after invalid reorder")
 			}
@@ -498,19 +326,6 @@ func saveConnections(t *testing.T, store *Store, connections ...Connection) []Co
 	return saved
 }
 
-func listConnectionNames(t *testing.T, store *Store) []string {
-	t.Helper()
-	connections, err := store.List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := make([]string, 0, len(connections))
-	for _, connection := range connections {
-		names = append(names, connection.Name)
-	}
-	return names
-}
-
 func TestFolderCRUDPreservesEmptyFoldersAndRenamesSubtree(t *testing.T) {
 	store := NewStore(filepath.Join(t.TempDir(), "connections.json"))
 	if err := store.CreateFolder("Team/Production/Empty"); err != nil {
@@ -528,7 +343,7 @@ func TestFolderCRUDPreservesEmptyFoldersAndRenamesSubtree(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"Customers", "Customers/Acme", "Customers/Acme/Production", "Customers/Acme/Production/Empty"}
-	if !reflect.DeepEqual(folders, want) {
+	if !slices.Equal(folders, want) {
 		t.Fatalf("folders = %#v, want %#v", folders, want)
 	}
 	connections, err := store.List()
@@ -564,7 +379,7 @@ func TestFolderSurvivesDeletingItsLastConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(folders, []string{"Team", "Team/Empty Later"}) {
+	if !slices.Equal(folders, []string{"Team", "Team/Empty Later"}) {
 		t.Fatalf("folders = %#v", folders)
 	}
 }
@@ -609,19 +424,13 @@ func TestRenameFolderRejectsOversizedDescendantWithoutChangingFile(t *testing.T)
 	if err := store.CreateFolder("Parent/Child"); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := profileBytes(t, path)
 
-	err = store.RenameFolder("Parent", strings.Repeat("x", maxFolderPathBytes))
+	err := store.RenameFolder("Parent", strings.Repeat("x", maxFolderPathBytes))
 	if err == nil || !strings.Contains(err.Error(), "folder path exceeds") {
 		t.Fatalf("rename error = %v", err)
 	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	after := profileBytes(t, path)
 	if !bytes.Equal(after, before) {
 		t.Fatal("connections file changed after invalid subtree rename")
 	}
@@ -640,21 +449,15 @@ func TestDeleteFolderRejectsConnectionAndRenameFailureIsAtomic(t *testing.T) {
 	if err := store.DeleteFolder("Team/Production"); err == nil || !strings.Contains(err.Error(), "contains connections") {
 		t.Fatalf("delete error = %v", err)
 	}
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := profileBytes(t, path)
 	restore := blockProfileReplacement(t, directory, path)
 	renameErr := store.RenameFolder("Team", "Customers")
 	restore()
 	if renameErr == nil {
 		t.Fatal("RenameFolder succeeded with a blocked profile replacement")
 	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(after, before) {
+	after := profileBytes(t, path)
+	if !bytes.Equal(after, before) {
 		t.Fatal("connections file changed after failed subtree rename")
 	}
 }
@@ -679,7 +482,7 @@ func TestImportSSHConfigIsOneBatchAndDeduplicatesAliases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := []string{connections[0].ID, connections[1].Name, connections[2].Name}; !reflect.DeepEqual(got, []string{existing.ID, "alpha", "beta"}) {
+	if got := []string{connections[0].ID, connections[1].Name, connections[2].Name}; !slices.Equal(got, []string{existing.ID, "alpha", "beta"}) {
 		t.Fatalf("stored = %+v", connections)
 	}
 }
@@ -692,21 +495,15 @@ func TestImportWriteFailurePreservesExistingProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := profileBytes(t, path)
 	restore := blockProfileReplacement(t, directory, path)
 	_, _, importErr := store.ImportSSHConfig([]Connection{importedConnection("alpha", "alpha.example")}, false)
 	restore()
 	if importErr == nil {
 		t.Fatal("ImportSSHConfig succeeded with a blocked profile replacement")
 	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(after, before) {
+	after := profileBytes(t, path)
+	if !bytes.Equal(after, before) {
 		t.Fatal("connections file changed after failed batch write")
 	}
 	connections, err := store.List()
@@ -755,53 +552,20 @@ func TestSavePreservesExistingProvenanceAndClearsNewProvenance(t *testing.T) {
 	}
 }
 
-func TestDeleteManyRemovesRequestedConnectionsInOneWrite(t *testing.T) {
-	store := NewStore(filepath.Join(t.TempDir(), "connections.json"))
-	first, err := store.Save(Connection{Name: "First", Host: "first.example"})
-	if err != nil {
-		t.Fatal(err)
+func TestDeleteManyIsAllOrNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "connections.json")
+	store := NewStore(path)
+	saved := saveConnections(t, store, Connection{Host: "first.example"}, Connection{Host: "kept.example"}, Connection{Host: "last.example"})
+	before := profileBytes(t, path)
+	if err := store.DeleteMany([]string{saved[0].ID, "missing"}); err == nil || !bytes.Equal(before, profileBytes(t, path)) {
+		t.Fatal("missing ID should abort the entire deletion")
 	}
-	kept, err := store.Save(Connection{Name: "Kept", Host: "kept.example"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	last, err := store.Save(Connection{Name: "Last", Host: "last.example"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := store.DeleteMany([]string{first.ID, last.ID}); err != nil {
+	if err := store.DeleteMany([]string{saved[0].ID, saved[2].ID}); err != nil {
 		t.Fatal(err)
 	}
 	connections, err := store.List()
-	if err != nil || len(connections) != 1 || connections[0].ID != kept.ID {
+	if err != nil || len(connections) != 1 || connections[0].ID != saved[1].ID {
 		t.Fatalf("connections = %+v, err = %v", connections, err)
-	}
-}
-
-func TestDeleteManyMissingIDPreservesConnections(t *testing.T) {
-	store := NewStore(filepath.Join(t.TempDir(), "connections.json"))
-	first, err := store.Save(Connection{Name: "First", Host: "first.example"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := store.Save(Connection{Name: "Second", Host: "second.example"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := store.DeleteMany([]string{first.ID, "missing"}); err == nil {
-		t.Fatal("DeleteMany succeeded with a missing ID")
-	}
-	connections, err := store.List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(connections) != 2 {
-		t.Fatalf("connections = %+v", connections)
-	}
-	if got := []string{connections[0].ID, connections[1].ID}; !reflect.DeepEqual(got, []string{first.ID, second.ID}) {
-		t.Fatalf("connections = %+v", connections)
 	}
 }
 

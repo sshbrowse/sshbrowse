@@ -37,11 +37,11 @@ func TestGuardedUpdaterHostRegistersRestartThroughCoordinatorAndQuitGuard(t *tes
 		t.Fatalf("update during restart = (%v, %v), want rejected", started, err)
 	}
 	close(finishRestart)
-	waitForUpdateCoordinator(t, func() bool {
+	waitForCondition(t, time.Second, func() bool {
 		coordinator.mu.Lock()
 		defer coordinator.mu.Unlock()
 		return !coordinator.restartRunning && !coordinator.restartPending
-	})
+	}, "restart remained busy after helper failure")
 	if guard.confirmed.Load() {
 		t.Fatal("failed restart authorized the application to quit")
 	}

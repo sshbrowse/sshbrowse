@@ -8,120 +8,70 @@ import (
 	"sshbrowse/internal/profile"
 )
 
-// Each case is one saved connection and the exact ssh command it must produce.
-func TestArgv(t *testing.T) {
-	cases := []struct {
-		name       string
+func TestConnectionArguments(t *testing.T) {
+	for _, tc := range []struct {
 		connection profile.Connection
-		want       []string
+		ssh, sftp  []string
 	}{
 		{
-			name:       "host only",
-			connection: profile.Connection{Host: "lab"},
-			want:       []string{SSHPath, "--", "lab"},
+			profile.Connection{Host: "lab"},
+			[]string{SSHPath, "--", "lab"},
+			[]string{SFTPPath, "--", "lab"},
 		},
 		{
-			name:       "user and port",
-			connection: profile.Connection{Host: "192.0.2.5", User: "user", Port: 2222},
-			want:       []string{SSHPath, "-p", "2222", "--", "user@192.0.2.5"},
+			profile.Connection{Host: "leaf-1", Provenance: &profile.Provenance{SSHConfigAlias: "leaf-1"}},
+			[]string{SSHPath, "--", "leaf-1"},
+			[]string{SFTPPath, "--", "leaf-1"},
 		},
 		{
-			name: "everything",
-			connection: profile.Connection{
-				Host:            "worker1",
-				User:            "core",
-				IdentityFile:    "~/.ssh/lab",
-				JumpHost:        "bastion",
-				AgentForwarding: true,
-				X11Forwarding:   true,
+			profile.Connection{Host: "192.0.2.5", User: "user", Port: 2222},
+			[]string{SSHPath, "-p", "2222", "--", "user@192.0.2.5"},
+			[]string{SFTPPath, "-P", "2222", "--", "user@192.0.2.5"},
+		},
+		{
+			profile.Connection{Host: "-oProxyCommand=evil"},
+			[]string{SSHPath, "--", "-oProxyCommand=evil"},
+			[]string{SFTPPath, "--", "-oProxyCommand=evil"},
+		},
+		{
+			profile.Connection{
+				Host: "worker1", User: "core", Port: 2222,
+				IdentityFile: "~/.ssh/lab", JumpHost: "bastion",
+				AgentForwarding: true, X11Forwarding: true,
 				LocalForwards:   []string{"8080:localhost:80", "9090:localhost:9090"},
 				RemoteForwards:  []string{"2200:localhost:22"},
 				DynamicForwards: []string{"1080"},
 			},
-			want: []string{
-				SSHPath,
-				"-i", "~/.ssh/lab",
-				"-J", "bastion",
-				"-A", "-X",
-				"-L", "8080:localhost:80",
-				"-L", "9090:localhost:9090",
-				"-R", "2200:localhost:22",
-				"-D", "1080",
-				"--", "core@worker1",
+			[]string{
+				SSHPath, "-p", "2222", "-i", "~/.ssh/lab", "-J", "bastion", "-A", "-X",
+				"-L", "8080:localhost:80", "-L", "9090:localhost:9090",
+				"-R", "2200:localhost:22", "-D", "1080", "--", "core@worker1",
 			},
+			[]string{SFTPPath, "-P", "2222", "-i", "~/.ssh/lab", "-J", "bastion", "-A", "--", "core@worker1"},
 		},
-		{
-			name:       "host starting with a dash stays a host",
-			connection: profile.Connection{Host: "-oProxyCommand=evil"},
-			want:       []string{SSHPath, "--", "-oProxyCommand=evil"},
-		},
-		{
-			name:       "imported alias runs as plain ssh <alias>",
-			connection: profile.Connection{Host: "leaf-1", Provenance: &profile.Provenance{SSHConfigAlias: "leaf-1"}},
-			want:       []string{SSHPath, "--", "leaf-1"},
-		},
-	}
-
-	for _, testCase := range cases {
-		got := Argv(testCase.connection)
-		if !slices.Equal(got, testCase.want) {
-			t.Errorf("%s:\n got  %q\n want %q", testCase.name, got, testCase.want)
+	} {
+		if got := Argv(tc.connection); !slices.Equal(got, tc.ssh) {
+			t.Errorf("ssh: got %q, want %q", got, tc.ssh)
+		}
+		if got := SFTPArgv(tc.connection); !slices.Equal(got, tc.sftp) {
+			t.Errorf("sftp: got %q, want %q", got, tc.sftp)
 		}
 	}
 }
 
-// sftp gets the connection flags it understands and none of the ssh-only ones.
-func TestSFTPArgv(t *testing.T) {
-	cases := []struct {
-		name       string
-		connection profile.Connection
-		want       []string
-	}{
-		{
-			name: "supported options",
-			connection: profile.Connection{
-				Host:            "worker1",
-				User:            "core",
-				Port:            2222,
-				IdentityFile:    "~/.ssh/lab",
-				JumpHost:        "bastion",
-				AgentForwarding: true,
-				X11Forwarding:   true,
-				LocalForwards:   []string{"8080:localhost:80"},
-				DynamicForwards: []string{"1080"},
-			},
-			want: []string{SFTPPath, "-P", "2222", "-i", "~/.ssh/lab", "-J", "bastion", "-A", "--", "core@worker1"},
-		},
-		{
-			name:       "IPv6 host",
-			connection: profile.Connection{Host: "2001:db8::1"},
-			want:       []string{SFTPPath, "--", "[2001:db8::1]"},
-		},
-		{
-			name:       "IPv6 host with user",
-			connection: profile.Connection{Host: "2001:db8::1", User: "root"},
-			want:       []string{SFTPPath, "--", "root@[2001:db8::1]"},
-		},
-		{
-			name:       "already bracketed IPv6 host",
-			connection: profile.Connection{Host: "[2001:db8::1]"},
-			want:       []string{SFTPPath, "--", "[2001:db8::1]"},
-		},
-		{
-			name:       "host starting with a dash stays a host",
-			connection: profile.Connection{Host: "-oProxyCommand=evil"},
-			want:       []string{SFTPPath, "--", "-oProxyCommand=evil"},
-		},
-	}
-
-	for _, testCase := range cases {
-		if got := SFTPArgv(testCase.connection); !slices.Equal(got, testCase.want) {
-			t.Errorf("%s:\n got  %q\n want %q", testCase.name, got, testCase.want)
+func TestSFTPIPv6Destination(t *testing.T) {
+	for _, tc := range []struct{ host, user, want string }{
+		{"2001:db8::1", "", "[2001:db8::1]"},
+		{"2001:db8::1", "root", "root@[2001:db8::1]"},
+		{"[2001:db8::1]", "", "[2001:db8::1]"},
+	} {
+		got := SFTPArgv(profile.Connection{Host: tc.host, User: tc.user})
+		if !slices.Equal(got, []string{SFTPPath, "--", tc.want}) {
+			t.Errorf("%+v: got %q", tc, got)
 		}
 	}
 }
 
-// Each case is something typed into the picker and the connection it must parse to.
 func TestParseDestination(t *testing.T) {
 	cases := []struct {
 		text string

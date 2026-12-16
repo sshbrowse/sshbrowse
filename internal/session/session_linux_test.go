@@ -16,8 +16,7 @@ func TestNaturalExitDeadlineStopsSurvivingPTYWriter(t *testing.T) {
 	shell := testShell(t)
 	exited := make(chan int, 1)
 	running, slave := startDrainTestSession(t, []string{shell, "-c", "printf READY"},
-		250*time.Millisecond, func([]byte) bool { return true }, nil,
-		func(code int) { exited <- code })
+		250*time.Millisecond, func([]byte) bool { return true }, nil, exited)
 
 	stopWriter := make(chan struct{})
 	writerDone := make(chan struct{})
@@ -61,19 +60,16 @@ func TestNaturalExitStopsChildHoldingPTY(t *testing.T) {
 	exited := make(chan int, 1)
 	running, slave := startDrainTestSession(t,
 		[]string{shell, "-c", `printf 'READY\n'; read go; (trap '' HUP; printf 'CHILD_READY\n'; : > "$1"; sleep 8) & child=$!; printf 'CHILD:%s\n' "$child"; while [ ! -e "$1" ]; do sleep 0.01; done`, "sshbrowse-session-test", childReady},
-		100*time.Millisecond, func(chunk []byte) bool {
-			data <- append([]byte(nil), chunk...)
-			return true
-		}, nil, func(code int) { exited <- code })
+		100*time.Millisecond, testOutputHandler(data), nil, exited)
 	if err := slave.Close(); err != nil {
 		t.Fatal(err)
 	}
-	output := waitForOutput(t, data, "", "READY", sessionTestTimeout, nil)
+	output := waitForOutput(t, data, "", "READY")
 	if err := running.Write([]byte("go\n")); err != nil {
 		t.Fatal(err)
 	}
-	output = waitForOutput(t, data, output, "CHILD_READY", sessionTestTimeout, nil)
-	output = waitForOutput(t, data, output, "CHILD:", sessionTestTimeout, nil)
+	output = waitForOutput(t, data, output, "CHILD_READY")
+	output = waitForOutput(t, data, output, "CHILD:")
 	childPID, err := childPIDFromOutput(output)
 	if err != nil {
 		t.Fatal(err)
@@ -81,34 +77,30 @@ func TestNaturalExitStopsChildHoldingPTY(t *testing.T) {
 	if code := waitForTestExit(t, exited); code != 0 {
 		t.Fatalf("parent exit code = %d, want 0", code)
 	}
+	waitForLinuxProcessExit(t, childPID, "PTY child")
+}
+
+func waitForLinuxProcessExit(t *testing.T, pid int, name string) {
+	t.Helper()
 	deadline := time.NewTimer(sessionTestTimeout)
 	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
 	for {
-		state, err := linuxProcessState(childPID)
+		state, err := linuxProcessState(pid)
+		// A child can disappear between opening and reading /proc/<pid>/stat.
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) || state == 'Z' || state == 'X' {
 			return
 		}
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("read process %d state: %v", pid, err)
 		}
 		select {
 		case <-deadline.C:
-			t.Fatalf("PTY child %d remains in state %c after session exit", childPID, state)
-		case <-time.After(10 * time.Millisecond):
+			t.Fatalf("%s %d remains in state %c after session exit", name, pid, state)
+		case <-ticker.C:
 		}
 	}
-}
-
-func linuxProcessState(pid int) (byte, error) {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		return 0, err
-	}
-	end := strings.LastIndex(string(data), ") ")
-	if end < 0 || end+2 >= len(data) {
-		return 0, fmt.Errorf("malformed process state for %d", pid)
-	}
-	return data[end+2], nil
 }
 
 func TestNaturalExitKillsHUPResistantRedirectedPTYChild(t *testing.T) {
@@ -118,15 +110,12 @@ func TestNaturalExitKillsHUPResistantRedirectedPTYChild(t *testing.T) {
 	exited := make(chan int, 1)
 	running, slave := startDrainTestSession(t,
 		[]string{shell, "-c", `(trap '' HUP; exec </dev/null >/dev/null 2>&1; : > "$1"; exec sleep 30) & child=$!; while [ ! -e "$1" ]; do sleep 0.01; done; printf 'CHILD:%s\nREADY\n' "$child"; read finish; printf 'FINAL\n'`, "sshbrowse-session-test", childReady},
-		5*time.Second, func(chunk []byte) bool {
-			data <- append([]byte(nil), chunk...)
-			return true
-		}, nil, func(code int) { exited <- code })
+		5*time.Second, testOutputHandler(data), nil, exited)
 	if err := slave.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	output := waitForOutput(t, data, "", "READY", sessionTestTimeout, nil)
+	output := waitForOutput(t, data, "", "READY")
 	childPID, err := childPIDFromOutput(output)
 	if err != nil {
 		t.Fatal(err)
@@ -152,22 +141,19 @@ func TestNaturalExitKillsHUPResistantRedirectedPTYChild(t *testing.T) {
 	if code := waitForTestExit(t, exited); code != 0 {
 		t.Fatalf("shell exit code = %d, want 0", code)
 	}
-	deadline := time.NewTimer(sessionTestTimeout)
-	defer deadline.Stop()
-	for {
-		state, err := linuxProcessState(childPID)
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) || state == 'Z' || state == 'X' {
-			return
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-deadline.C:
-			t.Fatalf("HUP-resistant child %d remains in state %c after drained session exit", childPID, state)
-		case <-time.After(10 * time.Millisecond):
-		}
+	waitForLinuxProcessExit(t, childPID, "HUP-resistant child")
+}
+
+func linuxProcessState(pid int) (byte, error) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return 0, err
 	}
+	end := strings.LastIndex(string(data), ") ")
+	if end < 0 || end+2 >= len(data) {
+		return 0, fmt.Errorf("malformed process state for %d", pid)
+	}
+	return data[end+2], nil
 }
 
 func linuxProcessGroup(pid int) (int, error) {
@@ -187,21 +173,18 @@ func TestNaturalExitDrainsChildHangupOutput(t *testing.T) {
 	exited := make(chan int, 1)
 	running, slave := startDrainTestSession(t,
 		[]string{testShell(t), "-c", `(trap 'printf "CHILD_FINAL\n"; exit 0' HUP; : > "$1"; while :; do sleep 1; done) & while [ ! -e "$1" ]; do sleep 0.01; done; printf 'READY\n'; read finish; printf 'PARENT_FINAL\n'`, "sshbrowse-session-test", childReady},
-		drainTimeout, func(chunk []byte) bool {
-			data <- append([]byte(nil), chunk...)
-			return true
-		}, nil, func(code int) { exited <- code })
+		drainTimeout, testOutputHandler(data), nil, exited)
 	if err := slave.Close(); err != nil {
 		t.Fatal(err)
 	}
-	output := waitForOutput(t, data, "", "READY", sessionTestTimeout, nil)
+	output := waitForOutput(t, data, "", "READY")
 	if err := running.Write([]byte("done\n")); err != nil {
 		t.Fatal(err)
 	}
 	if code := waitForTestExit(t, exited); code != 0 {
 		t.Fatalf("parent exit code = %d, want 0", code)
 	}
-	output = waitForOutput(t, data, output, "CHILD_FINAL", sessionTestTimeout, nil)
+	output = waitForOutput(t, data, output, "CHILD_FINAL")
 	if !strings.Contains(output, "PARENT_FINAL") {
 		t.Fatalf("output %q omitted the parent's final output", output)
 	}
