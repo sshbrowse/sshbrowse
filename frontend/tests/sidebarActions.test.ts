@@ -70,7 +70,7 @@ test("sidebar action targets preserve source order and selection semantics", () 
   assert.deepEqual(actionConnections(connections, ["c", "a"], "b"), [connections[1]]);
 });
 
-test("connection addresses are shared by display and clipboard paths", () => {
+test("display addresses include the username and port when set", () => {
   assert.equal(connectionAddress(connection("a")), "a@a.example:22");
   assert.equal(connectionAddress({ ...connection("a"), user: "", port: 0 }), "a.example");
 });

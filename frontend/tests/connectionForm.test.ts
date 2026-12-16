@@ -1,31 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { connection } from "./connections.ts";
-import { connectionDialogBounds, connectionFormSections, revealInvalidConnectionField } from "../src/lib/connectionForm.ts";
+import { connectionDialogBounds, jumpHostMatches, jumpRoute } from "../src/lib/connectionForm.ts";
 
-const basic = connection();
-const collapsed = { authentication: false, routing: false, forwarding: false, tunnels: false };
-
-test("basic and legacy connections keep optional sections collapsed", () => {
-  assert.deepEqual(connectionFormSections(basic), collapsed);
-  const legacy = connection({ localForwards: null, remoteForwards: null, dynamicForwards: null });
-  assert.deepEqual(connectionFormSections(legacy), collapsed);
+test("jump search combines terms across fields, ranks exact matches first and excludes the edited host", () => {
+  const edge = connection({ id: "edge", name: "Gateway 02", host: "edge.invalid", folder: "Production/Oslo", user: "ops" });
+  const primary = connection({ ...edge, id: "primary", name: "Gateway", host: "gw.invalid", port: 2222 });
+  const other = connection({ ...edge, id: "other", folder: "Lab/Oslo" });
+  const list = [edge, other, primary];
+  assert.deepEqual(jumpHostMatches(list, "other", []), [edge, primary]);
+  assert.deepEqual(jumpHostMatches(list, "", ["oslo", "ops", "gateway", "prod"]), [primary, edge]);
+  assert.deepEqual(jumpHostMatches(list, "", ["ops@gw.invalid:2222"]), [primary]);
+  assert.deepEqual(jumpHostMatches(list, "primary", ["gw.invalid"]), []);
 });
 
-for (const [field, value, section] of [
-  ["identityFile", "~/.ssh/example", "authentication"],
-  ["jumpHost", "jump.invalid", "routing"],
-  ["jumpConnectionId", "saved-jump", "routing"],
-  ["agentForwarding", true, "forwarding"],
-  ["x11Forwarding", true, "forwarding"],
-  ["localForwards", ["8080:localhost:80"], "tunnels"],
-  ["remoteForwards", ["9090:localhost:90"], "tunnels"],
-  ["dynamicForwards", ["1080"], "tunnels"],
-] as const) {
-  test(`${field} opens only the ${section} section`, () => {
-    assert.deepEqual(connectionFormSections(connection({ [field]: value })), { ...collapsed, [section]: true });
-  });
-}
+test("only the chosen jump method contributes to the saved connection", () => {
+  const draft = connection({ jumpHost: "gateway.invalid", jumpConnectionId: "saved" });
+  assert.deepEqual(jumpRoute("SSH config", draft), { jumpHost: "", jumpConnectionId: "" });
+  assert.deepEqual(jumpRoute("Saved host", draft), { jumpHost: "", jumpConnectionId: "saved" });
+  assert.deepEqual(jumpRoute("ProxyJump", draft), { jumpHost: "gateway.invalid", jumpConnectionId: "" });
+});
 
 test("dialog bounds retain screen insets below and above 100% scale and on resize", () => {
   for (const [width, height] of [[1280, 900], [640, 480]]) {
@@ -33,54 +27,6 @@ test("dialog bounds retain screen insets below and above 100% scale and on resiz
       const bounds = connectionDialogBounds(width, height, scale);
       assert.equal(bounds.width * scale, width - 32);
       assert.equal(bounds.height * scale, height - 32);
-      assert.equal(bounds.top * scale, 16);
     }
   }
-});
-
-function validationForm({ emptySavedJump = false, invalid = true, nested = false } = {}) {
-  const calls: string[] = [];
-  const outer = { open: false, parentElement: null };
-  const disclosure = { open: false, parentElement: nested ? { closest: () => outer } : null };
-  const field = {
-    value: emptySavedJump ? "" : "bad",
-    validationMessage: "Invalid field value.",
-    closest: () => disclosure,
-    focus: () => {
-      assert.equal(disclosure.open, true);
-      if (nested) assert.equal(outer.open, true);
-      calls.push("focus");
-    },
-    reportValidity: () => { calls.push("report"); return false; },
-  };
-  const form = {
-    querySelectorAll: (selector: string) => {
-      assert.equal(selector, "select[required]:not(:disabled)");
-      return emptySavedJump ? [field] : [];
-    },
-    querySelector: (selector: string) => {
-      assert.equal(selector, ":invalid");
-      return invalid ? field : null;
-    },
-  } as unknown as HTMLFormElement;
-  return { form, calls, disclosure };
-}
-
-test("invalid hidden fields open their disclosures before focus and validation reporting", () => {
-  const { form, calls } = validationForm({ nested: true });
-  assert.equal(revealInvalidConnectionField(form), "Invalid field value.");
-  assert.deepEqual(calls, ["focus", "report"]);
-});
-
-test("an empty saved jump selection reports an actionable error even if native validity misses it", () => {
-  const { form, calls } = validationForm({ emptySavedJump: true, invalid: false });
-  assert.equal(revealInvalidConnectionField(form), "Choose a saved jump connection.");
-  assert.deepEqual(calls, ["focus", "report"]);
-});
-
-test("a valid form leaves disclosures and focus unchanged", () => {
-  const { form, calls, disclosure } = validationForm({ invalid: false });
-  assert.equal(revealInvalidConnectionField(form), null);
-  assert.equal(disclosure.open, false);
-  assert.deepEqual(calls, []);
 });

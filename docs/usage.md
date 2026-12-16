@@ -11,7 +11,13 @@
 - Enable **View > Toggle Tiling Mode** to open saved connections from the sidebar
   as tiles, up to 12 per tab. To open one in its own tab, right-click it and
   choose **Connect in New Tab**.
-- Set a saved connection or raw ProxyJump route as a jump host when needed.
+- In **General**, enter a host or paste `user@host:port` to fill the separate fields.
+  Leave **Name** blank to use the host as the connection name.
+- Under **Jump host**, choose **Saved host** and search by name, folder, host or
+  username. Use the arrow keys and Enter to select a match. **Change…** reopens
+  the list. Escape returns without changing the route. Choose **ProxyJump** for
+  a manual route or **SSH config** to use OpenSSH's settings.
+- Under **Session**, choose an SSH key file or enable agent forwarding.
 - **Shell > Open SFTP Pane** opens SFTP for the focused SSH connection in the
   same tab, even when tiling is off. If the tab already has 12 panes, SFTP opens
   in a new tab. Use Cmd+Shift+P on macOS or Ctrl+Shift+P on Linux and Windows.
@@ -41,7 +47,7 @@ SFTP sessions. For Homebrew, append `/bin/sftp` to the output of
 Use **Shell > Start session log** to save new output from the selected SSH, SFTP,
 or local terminal session as text. **Shell > Stop session log** ends it. You can
 also right-click a session tab or tile header for these actions.
-Enable **Log terminal output automatically** on a saved connection to record
+Enable **Session > Log terminal output automatically** on a saved connection to record
 from startup.
 
 Recordings default to
