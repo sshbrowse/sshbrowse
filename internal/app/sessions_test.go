@@ -3,8 +3,8 @@ package app
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
+	"slices"
 	"testing"
 
 	"sshbrowse/internal/profile"
@@ -13,71 +13,23 @@ import (
 )
 
 func TestSFTPLocalDirectory(t *testing.T) {
-	tests := []struct {
-		name          string
-		downloadsName string
-		prepare       func(t *testing.T, home string)
-		wantDirectory string
-	}{
-		{
-			name: "downloads directory",
-			prepare: func(t *testing.T, home string) {
-				t.Helper()
-				if err := os.Mkdir(filepath.Join(home, "Downloads"), 0o755); err != nil {
-					t.Fatalf("create Downloads: %v", err)
-				}
-			},
-			wantDirectory: "Downloads",
-		},
-		{
-			name:          "configured downloads directory",
-			downloadsName: "Transfers",
-			prepare: func(t *testing.T, home string) {
-				t.Helper()
-				for _, name := range []string{"Downloads", "Transfers"} {
-					if err := os.Mkdir(filepath.Join(home, name), 0o755); err != nil {
-						t.Fatalf("create %s: %v", name, err)
-					}
-				}
-			},
-			wantDirectory: "Transfers",
-		},
-		{
-			name:          "missing downloads directory",
-			wantDirectory: ".",
-		},
-		{
-			name: "downloads file",
-			prepare: func(t *testing.T, home string) {
-				t.Helper()
-				if err := os.WriteFile(filepath.Join(home, "Downloads"), []byte{}, 0o600); err != nil {
-					t.Fatalf("create Downloads file: %v", err)
-				}
-			},
-			wantDirectory: ".",
-		},
+	home := t.TempDir()
+	downloads := filepath.Join(home, "Downloads")
+	if got := sftpLocalDirectoryForHome(home, downloads); got != home {
+		t.Fatalf("missing directory: got %q, want home", got)
 	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			home := t.TempDir()
-			downloadsName := test.downloadsName
-			if downloadsName == "" {
-				downloadsName = "Downloads"
-			}
-			if test.prepare != nil {
-				test.prepare(t, home)
-			}
-
-			got := sftpLocalDirectoryForHome(home, filepath.Join(home, downloadsName))
-			want := home
-			if test.wantDirectory != "." {
-				want = filepath.Join(home, test.wantDirectory)
-			}
-			if got != want {
-				t.Fatalf("sftp local directory: got %q, want %q", got, want)
-			}
-		})
+	if err := os.WriteFile(downloads, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := sftpLocalDirectoryForHome(home, downloads); got != home {
+		t.Fatalf("regular file: got %q, want home", got)
+	}
+	configured := filepath.Join(home, "Transfers")
+	if err := os.Mkdir(configured, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := sftpLocalDirectoryForHome(home, configured); got != configured {
+		t.Fatalf("got %q, want configured directory %q", got, configured)
 	}
 }
 
@@ -95,7 +47,7 @@ func TestSFTPExecutable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := sshcmd.SFTPArgv(connection); !reflect.DeepEqual(defaultArgs, want) {
+	if want := sshcmd.SFTPArgv(connection); !slices.Equal(defaultArgs, want) {
 		t.Fatalf("default command = %q, want %q", defaultArgs, want)
 	}
 	dir := t.TempDir()
@@ -108,7 +60,7 @@ func TestSFTPExecutable(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := append([]string{path, "-S", sshcmd.SSHPath}, defaultArgs[1:]...)
-	if !reflect.DeepEqual(customArgs, want) {
+	if !slices.Equal(customArgs, want) {
 		t.Fatalf("custom command = %q, want %q", customArgs, want)
 	}
 
@@ -156,7 +108,7 @@ func TestSessionsResolveCurrentSavedJump(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(got, want) {
+		if !slices.Equal(got, want) {
 			t.Fatalf("saved hop edits were not applied: %q", got)
 		}
 	}

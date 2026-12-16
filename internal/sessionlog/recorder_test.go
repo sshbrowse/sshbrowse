@@ -51,80 +51,40 @@ func TestNewCreatesLocalDayDirectoryAndDefaultsLabel(t *testing.T) {
 	}
 }
 
-func TestCreateUniqueFileUsesLocalStartTimeAndNumericCollisions(t *testing.T) {
-	directory := t.TempDir()
-	started := time.Date(2025, time.October, 2, 0, 15, 16, 0, time.FixedZone("UTC-7", -7*60*60))
-	wantPath := filepath.Join(directory, "edge.router-2025-10-02_00-15-16.txt")
-	first, firstPath, err := createUniqueFile(directory, "Edge.Router", started)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if firstPath != wantPath {
-		t.Fatalf("first path = %q, want %q", firstPath, wantPath)
-	}
-	if _, err := first.WriteString("keep"); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-	second, secondPath, err := createUniqueFile(directory, "Edge.Router", started)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := second.Close(); err != nil {
-		t.Fatal(err)
-	}
-	third, thirdPath, err := createUniqueFile(directory, "Edge.Router", started)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := third.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if secondPath != filepath.Join(directory, "edge.router-2025-10-02_00-15-16-1.txt") ||
-		thirdPath != filepath.Join(directory, "edge.router-2025-10-02_00-15-16-2.txt") {
-		t.Fatalf("collision paths = %q and %q", secondPath, thirdPath)
-	}
-	data, err := os.ReadFile(wantPath)
-	if err != nil || string(data) != "keep" {
-		t.Fatalf("existing transcript changed: contents = %q, error = %v", data, err)
-	}
-}
-
-func TestCreateUniqueFileConcurrentCollisionsAreUnique(t *testing.T) {
+func TestConcurrentRecordingsPreserveExistingTranscript(t *testing.T) {
 	const count = 32
 	directory := t.TempDir()
 	started := time.Date(2025, time.October, 2, 0, 15, 16, 0, time.FixedZone("UTC-7", -7*60*60))
+	original := filepath.Join(directory, "edge.router-2025-10-02_00-15-16.txt")
+	if err := os.WriteFile(original, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	paths := make(chan string, count)
 	var workers sync.WaitGroup
-	for i := 0; i < count; i++ {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			file, path, err := createUniqueFile(directory, "edge-router", started)
+	for range count {
+		workers.Go(func() {
+			file, path, err := createUniqueFile(directory, "Edge.Router", started)
 			if err != nil {
-				t.Errorf("createUniqueFile() error = %v", err)
+				t.Error(err)
 				return
 			}
 			if err := file.Close(); err != nil {
-				t.Errorf("Close() error = %v", err)
+				t.Error(err)
 			}
 			paths <- path
-		}()
+		})
 	}
 	workers.Wait()
 	close(paths)
-
-	seen := make(map[string]bool, count)
+	seen := make(map[string]bool)
 	for path := range paths {
-		if seen[path] {
-			t.Errorf("multiple recordings received path %q", path)
-		}
 		seen[path] = true
 	}
-	if len(seen) != count {
-		t.Fatalf("created %d unique paths, want %d", len(seen), count)
+	if len(seen) != count || seen[original] || !seen[filepath.Join(directory, "edge.router-2025-10-02_00-15-16-1.txt")] {
+		t.Fatalf("unexpected paths for simultaneous recordings: %v", seen)
+	}
+	if data, err := os.ReadFile(original); err != nil || string(data) != "keep" {
+		t.Fatalf("existing transcript changed: %q, %v", data, err)
 	}
 }
 

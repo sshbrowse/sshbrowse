@@ -31,17 +31,10 @@ func TestConPTYRejectsUnsupportedSize(t *testing.T) {
 }
 
 func TestConPTYOutputResizeAndClose(t *testing.T) {
-	powershell := testPowerShell(t)
 	output := make(chan string, 32)
 	exited := make(chan int, 1)
-	running, err := Start(Options{
-		Argv: []string{
-			powershell,
-			"-NoLogo",
-			"-NoProfile",
-			"-Command",
-			"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::WriteLine('READY-日本語'); Start-Sleep -Seconds 30",
-		},
+	running := startWindowsTestSession(t, Options{
+		Argv: powerShellCommand(t, "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::WriteLine('READY-日本語'); Start-Sleep -Seconds 30"),
 		Cols: 80,
 		Rows: 24,
 		OnData: func(chunk []byte) bool {
@@ -50,9 +43,6 @@ func TestConPTYOutputResizeAndClose(t *testing.T) {
 		},
 		OnExit: func(exitCode int) { exited <- exitCode },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	closed := false
 	defer func() {
 		if !closed {
@@ -75,17 +65,13 @@ func TestConPTYOutputResizeAndClose(t *testing.T) {
 }
 
 func TestConPTYNaturalExitReportsCode(t *testing.T) {
-	powershell := testPowerShell(t)
 	exited := make(chan int, 1)
-	running, err := Start(Options{
-		Argv:   []string{powershell, "-NoLogo", "-NoProfile", "-Command", "exit 7"},
+	running := startWindowsTestSession(t, Options{
+		Argv:   powerShellCommand(t, "exit 7"),
 		Cols:   80,
 		Rows:   24,
 		OnExit: func(exitCode int) { exited <- exitCode },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	defer running.Close()
 	select {
 	case exitCode := <-exited:
@@ -98,18 +84,13 @@ func TestConPTYNaturalExitReportsCode(t *testing.T) {
 }
 
 func TestConPTYNaturalExitDrainsDelayedAcknowledgement(t *testing.T) {
-	powershell := testPowerShell(t)
 	firstChunk := make(chan struct{})
 	release := make(chan struct{})
-	var releaseOnce sync.Once
-	releaseOutput := func() { releaseOnce.Do(func() { close(release) }) }
+	releaseOutput := sync.OnceFunc(func() { close(release) })
 	chunks := make(chan string, 32)
 	exited := make(chan int, 1)
-	running, err := Start(Options{
-		Argv: []string{
-			powershell, "-NoLogo", "-NoProfile", "-Command",
-			"[Console]::WriteLine('FIRST'); Start-Sleep -Milliseconds 200; [Console]::WriteLine('TRAILING'); exit 0",
-		},
+	running := startWindowsTestSession(t, Options{
+		Argv: powerShellCommand(t, "[Console]::WriteLine('FIRST'); Start-Sleep -Milliseconds 200; [Console]::WriteLine('TRAILING'); exit 0"),
 		Cols: 80,
 		Rows: 24,
 		OnData: func(chunk []byte) bool {
@@ -125,9 +106,6 @@ func TestConPTYNaturalExitDrainsDelayedAcknowledgement(t *testing.T) {
 		CancelData: releaseOutput,
 		OnExit:     func(exitCode int) { exited <- exitCode },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	defer running.Close()
 	defer releaseOutput()
 
@@ -167,16 +145,9 @@ func TestConPTYNaturalExitDrainsDelayedAcknowledgement(t *testing.T) {
 }
 
 func TestConPTYReportsResizedDimensions(t *testing.T) {
-	powershell := testPowerShell(t)
 	output := make(chan string, 32)
-	running, err := Start(Options{
-		Argv: []string{
-			powershell,
-			"-NoLogo",
-			"-NoProfile",
-			"-Command",
-			"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::WriteLine('READY'); $null = Read-Host; [Console]::WriteLine(('SIZE:{0}x{1}' -f [Console]::WindowWidth, [Console]::WindowHeight))",
-		},
+	running := startWindowsTestSession(t, Options{
+		Argv: powerShellCommand(t, "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::WriteLine('READY'); $null = Read-Host; [Console]::WriteLine(('SIZE:{0}x{1}' -f [Console]::WindowWidth, [Console]::WindowHeight))"),
 		Cols: 80,
 		Rows: 24,
 		OnData: func(chunk []byte) bool {
@@ -184,9 +155,6 @@ func TestConPTYReportsResizedDimensions(t *testing.T) {
 			return true
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	defer running.Close()
 	waitForWindowsOutput(t, output, "READY")
 	if err := running.Resize(100, 40); err != nil {
@@ -202,7 +170,6 @@ func TestConPTYReportsResizedDimensions(t *testing.T) {
 }
 
 func TestConPTYPreservesSustainedUnicodeOutputOrder(t *testing.T) {
-	powershell := testPowerShell(t)
 	const lineCount = 512
 	firstLine := "LINE-0001-ASCII"
 	lastLine := fmt.Sprintf("LINE-%04d-ASCII", lineCount)
@@ -210,14 +177,8 @@ func TestConPTYPreservesSustainedUnicodeOutputOrder(t *testing.T) {
 	var output strings.Builder
 	var outputMu sync.Mutex
 	exited := make(chan int, 1)
-	running, err := Start(Options{
-		Argv: []string{
-			powershell,
-			"-NoLogo",
-			"-NoProfile",
-			"-Command",
-			fmt.Sprintf("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); 1..%d | ForEach-Object { [Console]::WriteLine(('LINE-{0:D4}-ASCII' -f $_)) }; [Console]::WriteLine('%s'); Start-Sleep -Milliseconds 500", lineCount, unicodeLine),
-		},
+	running := startWindowsTestSession(t, Options{
+		Argv: powerShellCommand(t, fmt.Sprintf("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); 1..%d | ForEach-Object { [Console]::WriteLine(('LINE-{0:D4}-ASCII' -f $_)) }; [Console]::WriteLine('%s'); Start-Sleep -Milliseconds 500", lineCount, unicodeLine)),
 		Cols: 100,
 		// Keep the console taller than the burst so ConPTY does not need to
 		// render scrollback while this test checks the output stream.
@@ -230,9 +191,6 @@ func TestConPTYPreservesSustainedUnicodeOutputOrder(t *testing.T) {
 		},
 		OnExit: func(exitCode int) { exited <- exitCode },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	defer running.Close()
 	select {
 	case exitCode := <-exited:
@@ -263,16 +221,12 @@ func TestConPTYPreservesSustainedUnicodeOutputOrder(t *testing.T) {
 }
 
 func TestConPTYConcurrentResizeAndCloseIsBounded(t *testing.T) {
-	powershell := testPowerShell(t)
 	for iteration := 0; iteration < 3; iteration++ {
-		running, err := Start(Options{
-			Argv: []string{powershell, "-NoLogo", "-NoProfile", "-Command", "Start-Sleep -Seconds 30"},
+		running := startWindowsTestSession(t, Options{
+			Argv: powerShellCommand(t, "Start-Sleep -Seconds 30"),
 			Cols: 80,
 			Rows: 24,
 		})
-		if err != nil {
-			t.Fatalf("start iteration %d: %v", iteration, err)
-		}
 		defer running.Close()
 
 		var waitGroup sync.WaitGroup
@@ -304,7 +258,7 @@ func TestConPTYConcurrentResizeAndCloseIsBounded(t *testing.T) {
 	}
 }
 
-func testPowerShell(t *testing.T) string {
+func powerShellCommand(t *testing.T, script string) []string {
 	t.Helper()
 	root := os.Getenv("SystemRoot")
 	if root == "" {
@@ -317,7 +271,16 @@ func testPowerShell(t *testing.T) string {
 	if _, err := os.Stat(path); err != nil {
 		t.Skipf("Windows PowerShell is unavailable at %s: %v", path, err)
 	}
-	return path
+	return []string{path, "-NoLogo", "-NoProfile", "-Command", script}
+}
+
+func startWindowsTestSession(t *testing.T, opts Options) *Session {
+	t.Helper()
+	running, err := Start(opts)
+	if err != nil {
+		t.Fatalf("start test session: %v", err)
+	}
+	return running
 }
 
 func waitForWindowsOutput(t *testing.T, output <-chan string, want string) {

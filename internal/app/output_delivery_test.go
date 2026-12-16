@@ -2,115 +2,65 @@ package app
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func TestOutputDeliveryWaitsForMatchingAcknowledgement(t *testing.T) {
-	events := make(chan SessionData, 2)
-	delivery := newOutputDelivery(time.Second, func(event SessionData) {
-		events <- event
+	synctest.Test(t, func(t *testing.T) {
+		events := make(chan SessionData, 1)
+		delivery := newOutputDelivery(time.Second, func(event SessionData) { events <- event })
+		done := make(chan bool, 1)
+		for index, data := range []string{"first", "second"} {
+			sequence := index + 1
+			go func() { done <- delivery.deliver(7, data) }()
+			if event := <-events; event != (SessionData{ID: 7, Sequence: sequence, Data: data}) {
+				t.Fatalf("unexpected output event: %+v", event)
+			}
+			if err := delivery.acknowledge(sequence + 1); err == nil {
+				t.Fatal("wrong sequence acknowledged")
+			}
+			synctest.Wait()
+			if len(done) != 0 {
+				t.Fatal("delivery returned before acknowledgement")
+			}
+			if err := delivery.acknowledge(sequence); err != nil {
+				t.Fatal(err)
+			}
+			if !<-done {
+				t.Fatal("acknowledged delivery stopped")
+			}
+		}
 	})
-
-	firstDone := make(chan bool, 1)
-	go func() {
-		firstDone <- delivery.deliver(7, "first")
-	}()
-	first := receiveSessionData(t, events)
-	if first.ID != 7 || first.Sequence != 1 || first.Data != "first" {
-		t.Fatalf("first event = %+v", first)
-	}
-	if err := delivery.acknowledge(2); err == nil {
-		t.Fatal("wrong sequence acknowledged")
-	}
-	select {
-	case <-firstDone:
-		t.Fatal("delivery returned before acknowledgement")
-	default:
-	}
-	if err := delivery.acknowledge(1); err != nil {
-		t.Fatal(err)
-	}
-	if delivered := receiveBool(t, firstDone); !delivered {
-		t.Fatal("acknowledged delivery stopped")
-	}
-
-	secondDone := make(chan bool, 1)
-	go func() {
-		secondDone <- delivery.deliver(7, "second")
-	}()
-	second := receiveSessionData(t, events)
-	if second.Sequence != 2 || second.Data != "second" {
-		t.Fatalf("second event = %+v", second)
-	}
-	if err := delivery.acknowledge(2); err != nil {
-		t.Fatal(err)
-	}
-	if delivered := receiveBool(t, secondDone); !delivered {
-		t.Fatal("second delivery stopped")
-	}
 }
 
-func TestOutputDeliveryStopUnblocksWaiter(t *testing.T) {
-	events := make(chan SessionData, 1)
-	delivery := newOutputDelivery(time.Second, func(event SessionData) {
-		events <- event
-	})
-	done := make(chan bool, 1)
-	go func() {
-		done <- delivery.deliver(1, "data")
-	}()
-	receiveSessionData(t, events)
-
-	delivery.Stop()
-	delivery.Stop()
-	if delivered := receiveBool(t, done); delivered {
-		t.Fatal("stopped delivery reported success")
-	}
-	if err := delivery.acknowledge(1); err == nil {
-		t.Fatal("stopped delivery accepted an acknowledgement")
-	}
-	if delivery.deliver(1, "late") {
-		t.Fatal("stopped delivery accepted more data")
-	}
-}
-
-func TestOutputDeliveryAcknowledgementTimeoutIsBounded(t *testing.T) {
-	events := make(chan SessionData, 1)
-	delivery := newOutputDelivery(20*time.Millisecond, func(event SessionData) {
-		events <- event
-	})
-	done := make(chan bool, 1)
-	go func() {
-		done <- delivery.deliver(1, "data")
-	}()
-	receiveSessionData(t, events)
-
-	if delivered := receiveBool(t, done); delivered {
-		t.Fatal("timed out delivery reported success")
-	}
-	if delivery.deliver(1, "late") {
-		t.Fatal("timed out delivery accepted more data")
-	}
-}
-
-func receiveSessionData(t *testing.T, events <-chan SessionData) SessionData {
-	t.Helper()
-	select {
-	case event := <-events:
-		return event
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for terminal output event")
-		return SessionData{}
-	}
-}
-
-func receiveBool(t *testing.T, result <-chan bool) bool {
-	t.Helper()
-	select {
-	case value := <-result:
-		return value
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for delivery")
-		return false
+func TestOutputDeliveryStopsWaiting(t *testing.T) {
+	for _, reason := range []string{"stop", "timeout"} {
+		t.Run(reason, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				emitted := make(chan struct{})
+				delivery := newOutputDelivery(time.Second, func(SessionData) { close(emitted) })
+				done := make(chan bool, 1)
+				go func() { done <- delivery.deliver(1, "data") }()
+				<-emitted
+				synctest.Wait()
+				if len(done) != 0 {
+					t.Fatal("delivery ended prematurely")
+				}
+				if reason == "stop" {
+					delivery.Stop()
+					delivery.Stop()
+				} else {
+					time.Sleep(time.Second)
+				}
+				synctest.Wait()
+				if len(done) == 0 || <-done {
+					t.Fatal("delivery did not unblock with failure")
+				}
+				if delivery.acknowledge(1) == nil || delivery.deliver(1, "late") {
+					t.Fatal("stopped delivery accepted more output")
+				}
+			})
+		})
 	}
 }

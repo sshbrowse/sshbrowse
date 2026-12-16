@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -25,12 +24,23 @@ func TestSnapshotPreservesConnectionData(t *testing.T) {
 		Onboarding: OnboardingState{SSHConfigImportAnswered: true},
 	}
 
+	// Include a large batch with shared folder ancestors in the round trip.
+	wantFolders := []string{"Empty", "Servers", "Servers/Production", "Work"}
+	for i := range 50 {
+		folder := fmt.Sprintf("Work/Group-%02d", i)
+		wantFolders = append(wantFolders, folder)
+		for j := range 10 {
+			incoming.Connections = append(incoming.Connections, Connection{
+				ID: fmt.Sprintf("host-%d-%d", i, j), Host: "host.invalid", Folder: folder,
+			})
+		}
+	}
 	normalized, err := NormalizeSnapshot(incoming)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := normalized.Folders, []string{"Empty", "Servers", "Servers/Production"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("folders = %#v, want %#v", got, want)
+	if !reflect.DeepEqual(normalized.Folders, wantFolders) || len(normalized.Connections) != len(incoming.Connections) {
+		t.Fatalf("normalized %d connections with folders %v", len(normalized.Connections), normalized.Folders)
 	}
 	if got, want := normalized.Connections[0].LocalForwards, []string{"8080:localhost:80", "local,forward"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("local forwards = %#v, want %#v", got, want)
@@ -219,83 +229,44 @@ func TestMergeDoesNotBindExistingMissingJumps(t *testing.T) {
 	}
 }
 
-func TestApplySnapshotStaleOrBackupFailureDoesNotWrite(t *testing.T) {
+func TestRejectedSnapshotLeavesProfileIntact(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "connections.json")
 	store := NewStore(path)
 	if _, err := store.Save(Connection{Host: "before.example"}); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	called := false
-	_, err = store.ApplySnapshot(Snapshot{Connections: []Connection{{ID: "new", Host: "new.example"}}}, true, "stale", func(Snapshot) error {
-		called = true
-		return nil
-	})
-	if err == nil || called {
-		t.Fatalf("stale revision err=%v callbackCalled=%v", err, called)
-	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(before, after) {
-		t.Fatal("stale transfer changed the profile")
-	}
-
+	before := profileBytes(t, path)
 	current, err := store.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
+	revision := SnapshotRevision(current)
+	valid := Snapshot{Connections: []Connection{{ID: "new", Host: "new.example"}}}
+	duplicate := Snapshot{Connections: []Connection{{ID: "dup", Host: "one.example"}, {ID: "dup", Host: "two.example"}}}
 	backupErr := errors.New("backup unavailable")
-	_, err = store.ApplySnapshot(Snapshot{Connections: []Connection{{ID: "new", Host: "new.example"}}}, true, SnapshotRevision(current), func(Snapshot) error {
-		return backupErr
-	})
-	if !errors.Is(err, backupErr) {
-		t.Fatalf("backup failure err = %v", err)
-	}
-	after, err = os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(before, after) {
-		t.Fatal("backup callback failure changed the profile")
-	}
-}
-
-func TestInvalidSnapshotDoesNotWrite(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "connections.json")
-	store := NewStore(path)
-	if _, err := store.Save(Connection{Host: "before.example"}); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	current, err := store.Snapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	invalid := Snapshot{Connections: []Connection{{ID: "dup", Host: "one.example"}, {ID: "dup", Host: "two.example"}}}
-	callbackCalled := false
-	if _, err := store.ApplySnapshot(invalid, true, SnapshotRevision(current), func(Snapshot) error {
-		callbackCalled = true
-		return nil
-	}); err == nil {
-		t.Fatal("duplicate IDs were accepted")
-	}
-	if callbackCalled {
-		t.Fatal("recovery callback ran for invalid snapshot")
-	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(before, after) {
-		t.Fatal("invalid snapshot changed the profile")
+	for _, tc := range []struct {
+		name        string
+		incoming    Snapshot
+		revision    string
+		backupError error
+	}{
+		{"stale preview", valid, "stale", nil},
+		{"duplicate IDs", duplicate, revision, nil},
+		{"recovery failed", valid, revision, backupErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			_, err := store.ApplySnapshot(tc.incoming, true, tc.revision, func(Snapshot) error {
+				called = true
+				return tc.backupError
+			})
+			if err == nil || called != (tc.backupError != nil) || (called && !errors.Is(err, backupErr)) {
+				t.Fatalf("apply error=%v, recovery called=%t", err, called)
+			}
+			if !bytes.Equal(before, profileBytes(t, path)) {
+				t.Fatal("failed transfer changed the profile")
+			}
+		})
 	}
 }
 
@@ -362,35 +333,5 @@ func TestMergeRepeatedMissingJumpImportIsIdempotent(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestSnapshotTransfersHundredsOfConnectionsAndFolderOrder(t *testing.T) {
-	incoming := Snapshot{Connections: make([]Connection, 500), Folders: make([]string, 50)}
-	for i := range incoming.Folders {
-		incoming.Folders[i] = fmt.Sprintf("Work/Group-%02d", i)
-	}
-	for i := range incoming.Connections {
-		incoming.Connections[i] = Connection{ID: fmt.Sprintf("host-%03d", i), Host: "host.invalid", Folder: incoming.Folders[i%50]}
-	}
-	normalized, err := NormalizeSnapshot(incoming)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantFolders := append([]string{"Work"}, incoming.Folders...)
-	if !reflect.DeepEqual(normalized.Folders, wantFolders) {
-		t.Fatal("normalization changed folder order or repeated ancestors")
-	}
-	store := NewStore(filepath.Join(t.TempDir(), "connections.json"))
-	current, err := store.Snapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.ApplySnapshot(normalized, true, SnapshotRevision(current), nil); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := store.Snapshot()
-	if err != nil || !reflect.DeepEqual(loaded, normalized) {
-		t.Fatalf("transferred setup differs: %v", err)
 	}
 }

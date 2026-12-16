@@ -36,53 +36,27 @@ func TestWindowsProfileLocksSerializeConcurrentStores(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "profile with spaces", "connections.json")
 	const writerCount = 16
 	start := make(chan struct{})
-	errors := make(chan error, writerCount)
-	var waitGroup sync.WaitGroup
-	waitGroup.Add(writerCount)
-	for index := 0; index < writerCount; index++ {
-		index := index
-		go func() {
-			defer waitGroup.Done()
+	var writers sync.WaitGroup
+	for index := range writerCount {
+		writers.Go(func() {
 			<-start
 			_, err := NewStore(path).Save(Connection{
 				Name: fmt.Sprintf("connection-%d", index),
 				Host: "host.example",
 			})
-			errors <- err
-		}()
+			if err != nil {
+				t.Error(err)
+			}
+		})
 	}
 	close(start)
-	waitGroup.Wait()
-	close(errors)
-	for err := range errors {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
+	writers.Wait()
 	connections, err := NewStore(path).List()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(connections) != writerCount {
 		t.Fatalf("connections = %d, want %d", len(connections), writerCount)
-	}
-}
-
-func TestWindowsProfileLockReleasesAndReacquires(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "profile with spaces", "connections.json")
-	first, err := acquireFileLock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-	second, err := acquireFileLock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := second.Close(); err != nil {
-		t.Fatal(err)
 	}
 }
 

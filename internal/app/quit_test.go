@@ -16,8 +16,7 @@ func TestQuitWaitsForCleanupWithoutBlockingCaller(t *testing.T) {
 	quit := make(chan bool, 1)
 	guard.quit = func() { quit <- guard.ShouldQuit() }
 	release := make(chan struct{})
-	var releaseOnce sync.Once
-	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	unblock := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(unblock)
 	recorder := &blockedCloseRecorder{closeStarted: make(chan struct{}), releaseClose: release}
 	sessions.sessions[1] = &managedSession{
@@ -63,9 +62,7 @@ func TestQuitWaitsForCleanupWithoutBlockingCaller(t *testing.T) {
 	if err := sessions.shutdown(); !errors.Is(err, sessionlog.ErrCloseTimeout) {
 		t.Fatalf("cleanup error = %v, want recorder timeout", err)
 	}
-	recorder.mu.Lock()
-	defer recorder.mu.Unlock()
-	if recorder.closeCalls != 1 {
-		t.Fatalf("recorder closed %d times, want 1", recorder.closeCalls)
+	if calls := recorder.closeCallCount(); calls != 1 {
+		t.Fatalf("recorder closed %d times, want 1", calls)
 	}
 }

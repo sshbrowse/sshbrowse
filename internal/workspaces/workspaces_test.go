@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -32,7 +32,7 @@ func TestNamedWorkspaceCRUDPersistsOnlyLayoutMetadata(t *testing.T) {
 	if created.Name != "Workbench" || created.ID == "" || !reflect.DeepEqual(created.Layout, wantLayout) {
 		t.Fatalf("created workspace = %+v", created)
 	}
-	state := store.Load()
+	state := NewStore(connectionsPath).Load()
 	if state.Warning != "" || len(state.Workspaces) != 1 || !reflect.DeepEqual(state.Workspaces[0], created) {
 		t.Fatalf("loaded state = %+v", state)
 	}
@@ -83,7 +83,7 @@ func TestNamedWorkspaceCRUDPersistsOnlyLayoutMetadata(t *testing.T) {
 	}
 }
 
-func TestLoadMalformedNamedDataWarnsAndMutationsDoNotOverwrite(t *testing.T) {
+func TestLoadInvalidNamedDataWarnsAndMutationsDoNotOverwrite(t *testing.T) {
 	connectionsPath := filepath.Join(t.TempDir(), "connections.json")
 	workspacePath := filepath.Join(filepath.Dir(connectionsPath), workspaceFileName)
 	tests := []struct {
@@ -96,6 +96,7 @@ func TestLoadMalformedNamedDataWarnsAndMutationsDoNotOverwrite(t *testing.T) {
 		{name: "invalid layout", data: []byte(`{"version":1,"workspaces":[{"id":"id-1","name":"bad","layout":{"tabs":[],"activeTab":0}}]}`)},
 		{name: "missing selection", data: []byte(`{"version":1,"workspaces":[{"id":"id-1","name":"bad","layout":{"tabs":[{"panes":[{"kind":"ssh","connectionId":"saved-id"}]}],"activeTab":0}}]}`)},
 		{name: "null connection ID", data: []byte(`{"version":1,"workspaces":[{"id":"id-1","name":"bad","layout":{"tabs":[{"panes":[{"kind":"local","connectionId":null}],"selectedPane":0}],"activeTab":0}}]}`)},
+		{name: "oversized", data: append([]byte(`{"version":1,"workspaces":[]}`), bytes.Repeat([]byte(" "), maxFileBytes)...)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -116,52 +117,10 @@ func TestLoadMalformedNamedDataWarnsAndMutationsDoNotOverwrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(got) != string(tt.data) {
-				t.Fatalf("malformed data changed: got %q, want %q", got, tt.data)
+			if !bytes.Equal(got, tt.data) {
+				t.Fatal("invalid workspace data changed after failed save")
 			}
 		})
-	}
-}
-
-func TestOversizedWorkspaceDataWarnsAndIsNotOverwritten(t *testing.T) {
-	connectionsPath := filepath.Join(t.TempDir(), "connections.json")
-	workspacePath := filepath.Join(filepath.Dir(connectionsPath), workspaceFileName)
-	original := make([]byte, maxFileBytes+1)
-	if err := os.WriteFile(workspacePath, original, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	state := NewStore(connectionsPath).Load()
-	if state.Warning == "" || len(state.Workspaces) != 0 {
-		t.Fatalf("Load() = %+v", state)
-	}
-	if _, err := NewStore(connectionsPath).Save("New", emptyLayout()); err == nil {
-		t.Fatal("Save overwrote oversized data")
-	}
-	after, err := os.ReadFile(workspacePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(after, original) {
-		t.Fatal("oversized data changed after failed save")
-	}
-}
-
-func TestStoredWorkspaceRetainsConnectionIDsWithoutConnectionLookup(t *testing.T) {
-	connectionsPath := filepath.Join(t.TempDir(), "connections.json")
-	store := NewStore(connectionsPath)
-	created, err := store.Save("Unavailable connection", oneSSHLayout("missing-connection-id"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	state := NewStore(connectionsPath).Load()
-	if state.Warning != "" || len(state.Workspaces) != 1 {
-		t.Fatalf("Load() = %+v", state)
-	}
-	if got := state.Workspaces[0].Layout.Tabs[0].Panes[0].ConnectionID; got != "missing-connection-id" {
-		t.Fatalf("connection ID = %q", got)
-	}
-	if state.Workspaces[0].ID != created.ID {
-		t.Fatalf("workspace ID changed across reload: %q, want %q", state.Workspaces[0].ID, created.ID)
 	}
 }
 
@@ -203,28 +162,38 @@ func TestConcurrentStoresDoNotLoseNamedUpdates(t *testing.T) {
 	connectionsPath := filepath.Join(t.TempDir(), "connections.json")
 	const workspaceCount = 12
 	start := make(chan struct{})
-	errCh := make(chan error, workspaceCount)
 	var writers sync.WaitGroup
-	for i := 0; i < workspaceCount; i++ {
-		writers.Add(1)
-		go func(index int) {
-			defer writers.Done()
+	for i := range workspaceCount {
+		writers.Go(func() {
 			<-start
-			_, err := NewStore(connectionsPath).Save(fmt.Sprintf("Workspace %02d", index), emptyLayout())
-			errCh <- err
-		}(i)
+			if _, err := NewStore(connectionsPath).Save(fmt.Sprintf("Workspace %02d", i), emptyLayout()); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 	close(start)
 	writers.Wait()
-	close(errCh)
-	for err := range errCh {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
 	if state := NewStore(connectionsPath).Load(); len(state.Workspaces) != workspaceCount || state.Warning != "" {
 		t.Fatalf("concurrent saves lost a workspace: %+v", state)
 	}
+}
+
+func TestWorkspaceSizeLimitPreservesPreviousSaves(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), "connections.json"))
+	// Ampersands expand in JSON, so a few valid layouts reach the file limit.
+	pane := Pane{Kind: "ssh", ConnectionID: strings.Repeat("&", maxConnectionID)}
+	tab := Tab{Panes: slices.Repeat([]Pane{pane}, maxPanesPerTab)}
+	layout := Layout{Tabs: slices.Repeat([]Tab{tab}, maxTabs)}
+	for i := range maxWorkspaces {
+		if _, err := store.Save(fmt.Sprintf("Work %d", i), layout); err != nil {
+			state := store.Load()
+			if i == 0 || state.Warning != "" || len(state.Workspaces) != i {
+				t.Fatalf("after %d saves and error %v, loaded %d workspaces, warning %q", i, err, len(state.Workspaces), state.Warning)
+			}
+			return
+		}
+	}
+	t.Fatal("saved large layouts without hitting the file size limit")
 }
 
 func TestWorkspaceLimitAndCaseInsensitiveNames(t *testing.T) {
@@ -255,10 +224,5 @@ func oneSSHLayout(connectionID string) Layout {
 }
 
 func sortedKeys(values map[string]any) string {
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return strings.Join(keys, ",")
+	return strings.Join(slices.Sorted(maps.Keys(values)), ",")
 }

@@ -3,7 +3,6 @@ package profile
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,19 +23,13 @@ func TestSaveRejectsJumpCyclesWithoutWriting(t *testing.T) {
 	if _, err := store.Save(a); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := profileBytes(t, path)
 	for _, jumpID := range []string{a.ID, b.ID} {
 		b.JumpConnectionID = jumpID
 		if _, err := store.Save(b); err == nil || !strings.Contains(err.Error(), "cycle") {
 			t.Fatalf("cycle save: %v", err)
 		}
-		after, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		after := profileBytes(t, path)
 		if !bytes.Equal(before, after) {
 			t.Fatal("rejected save changed profiles")
 		}

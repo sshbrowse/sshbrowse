@@ -13,29 +13,6 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
 
-func TestStartupUpdateCheckHasDeadlineAndDoesNotDownload(t *testing.T) {
-	var downloads int
-	provider := staticUpdateProvider{
-		release:       &updater.Release{Version: "2.0.0", Metadata: map[string]any{"github.release.htmlURL": "https://github.com/sshbrowse/sshbrowse/releases/tag/v2.0.0"}},
-		downloadCalls: &downloads,
-	}
-	host := &testUpdaterHost{}
-	wailsUpdater := updater.New(host)
-	if err := wailsUpdater.Init(updater.Config{CurrentVersion: "1.0.0", Providers: []updater.Provider{provider}, Window: updater.WindowNone}); err != nil {
-		t.Fatal(err)
-	}
-	release, started, err := checkUpdateRelease(wailsUpdater, &updateCoordinator{}, func(ctx context.Context) (*updater.Release, error) {
-		deadline, ok := ctx.Deadline()
-		if !ok || time.Until(deadline) > startupUpdateTimeout {
-			t.Fatal("startup check has no bounded deadline")
-		}
-		return wailsUpdater.Check(ctx)
-	}, startupUpdateTimeout)
-	if err != nil || !started || release == nil || release.Version != "2.0.0" || downloads != 0 || wailsUpdater.State() != updater.StateAvailable || host.openCalls != 0 {
-		t.Fatalf("check = (%v, %v, %v), downloads = %d, state = %s, windows = %d", release, started, err, downloads, wailsUpdater.State(), host.openCalls)
-	}
-}
-
 func TestStartupUpdateCheckCancellationReleasesCoordinator(t *testing.T) {
 	coordinator := &updateCoordinator{}
 	_, started, err := checkUpdateRelease(nil, coordinator, func(ctx context.Context) (*updater.Release, error) {

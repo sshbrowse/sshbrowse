@@ -28,12 +28,29 @@ func (r *blockedCloseRecorder) Close(string) error {
 	return sessionlog.ErrCloseTimeout
 }
 
+func (r *blockedCloseRecorder) closeCallCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.closeCalls
+}
+
 func (*blockedCloseRecorder) Path() string { return "/tmp/session.txt" }
 
 func (r *blockedCloseRecorder) Done() <-chan struct{} { return r.releaseClose }
 
 func testLoggingController(state SessionLoggingState, recorder sessionRecorder) *loggingController {
 	return &loggingController{state: state, recorder: recorder}
+}
+
+func waitForCondition(t *testing.T, timeout time.Duration, condition func() bool, failure string) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !condition() {
+		if time.Now().After(deadline) {
+			t.Fatal(failure)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 type stopRaceRecorder struct {
@@ -68,42 +85,33 @@ func TestStopDoesNotReportWriteRacingRecorderClose(t *testing.T) {
 	// Without atomic deactivation, a Write could snapshot Active with the final
 	// generation in this window and reach the recorder after Close.
 	controller.eventMu.Lock()
+	unlock := sync.OnceFunc(controller.eventMu.Unlock)
+	defer unlock()
 	stopResult := make(chan error, 1)
 	go func() {
 		_, stopErr := controller.Stop("stopped by user")
 		stopResult <- stopErr
 	}()
 
-	deadline := time.Now().Add(time.Second)
-	generationReady := false
-	for {
+	waitForCondition(t, time.Second, func() bool {
 		controller.mu.Lock()
-		generationReady = controller.generation >= 2
-		controller.mu.Unlock()
-		if generationReady || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(time.Millisecond)
+		defer controller.mu.Unlock()
+		return controller.generation >= 2
+	}, "Stop() did not invalidate the generation before publication")
+
+	writeResult := make(chan struct{})
+	go func() {
+		controller.Write([]byte("ordinary output"))
+		close(writeResult)
+	}()
+	select {
+	case <-recorder.writeStarted:
+	case <-writeResult:
+	case <-time.After(time.Second):
+		t.Error("Write() did not reach or return before Stop() resumed")
 	}
 
-	var writeResult chan struct{}
-	if generationReady {
-		writeResult = make(chan struct{})
-		go func() {
-			controller.Write([]byte("ordinary output"))
-			close(writeResult)
-		}()
-		timer := time.NewTimer(time.Second)
-		select {
-		case <-recorder.writeStarted:
-		case <-writeResult:
-		case <-timer.C:
-			t.Error("Write() did not reach or return before Stop() resumed")
-		}
-		timer.Stop()
-	}
-
-	controller.eventMu.Unlock()
+	unlock()
 
 	select {
 	case stopErr := <-stopResult:
@@ -113,15 +121,10 @@ func TestStopDoesNotReportWriteRacingRecorderClose(t *testing.T) {
 	case <-time.After(6 * time.Second):
 		t.Error("Stop() did not finish after publication was released")
 	}
-	if writeResult != nil {
-		select {
-		case <-writeResult:
-		case <-time.After(6 * time.Second):
-			t.Error("Write() did not finish after Stop() closed the recorder")
-		}
-	}
-	if !generationReady {
-		t.Fatal("Stop() did not invalidate the generation before publication")
+	select {
+	case <-writeResult:
+	case <-time.After(6 * time.Second):
+		t.Error("Write() did not finish after Stop() closed the recorder")
 	}
 	if state := controller.State(); state.Active || state.Error != "" {
 		t.Fatalf("state after clean Stop() = %+v, want inactive without an error", state)
@@ -176,10 +179,7 @@ func TestTerminalFinalizationCachesCloseTimeout(t *testing.T) {
 	if first.state != second.state || first.state != thirdState || first.state.Active || first.state.Error == "" {
 		t.Fatalf("terminal states = %+v, %+v, %+v", first.state, second.state, thirdState)
 	}
-	recorder.mu.Lock()
-	closeCalls := recorder.closeCalls
-	recorder.mu.Unlock()
-	if closeCalls != 1 {
+	if closeCalls := recorder.closeCallCount(); closeCalls != 1 {
 		t.Fatalf("recorder close calls = %d, want 1", closeCalls)
 	}
 }
