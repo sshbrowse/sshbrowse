@@ -9,7 +9,7 @@
     "build:dev": "vite build --minify false --mode development",
     "build": "vite build --mode production",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test": "node --experimental-strip-types --test tests/*.test.ts"
+    "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
     "@lucide/svelte": "1.94.0",
