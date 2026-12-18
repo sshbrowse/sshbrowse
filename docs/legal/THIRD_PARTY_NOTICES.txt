@@ -542,7 +542,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 ## Frontend production code
 
-## @lucide/svelte (1.92.0)
+## @lucide/svelte (1.94.0)
 License: ISC
 
 ISC License

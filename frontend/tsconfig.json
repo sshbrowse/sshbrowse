@@ -1,5 +1,8 @@
 {
   "extends": "@tsconfig/svelte/tsconfig.json",
+  "contentMappers": [
+    { "package": "@sveltejs/ts-content-mapper", "include": ["src/**/*"] }
+  ],
   "compilerOptions": {
     "target": "ESNext",
     "useDefineForClassFields": true,
