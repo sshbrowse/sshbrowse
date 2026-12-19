@@ -886,13 +886,6 @@
     </span>
   </div>
 
-  {#if connections.length === 0 && folders.length === 0}
-    <div class="empty-connections">
-      <strong>No saved connections</strong>
-      <button type="button" onclick={() => onnew("")}>New connection</button>
-    </div>
-  {/if}
-
   <!-- The list background is the top-level drop and paste target, so no row is drawn for it. -->
   <!-- Row elements override this inherited menu. Context events must keep
        bubbling to Wails' window listener so row menus remain native. -->
@@ -903,7 +896,7 @@
     data-folder=""
     style:--custom-contextmenu="saved-sidebar"
     style:--custom-contextmenu-data=""
-    tabindex={tabStop ? -1 : 0}
+    tabindex="-1"
     role="tree"
     aria-label="Saved connections"
     aria-multiselectable="true"
@@ -1068,24 +1061,6 @@
     overflow-y: auto;
     padding: 8px 8px 12px;
   }
-  .empty-connections {
-    padding: 24px 20px 12px;
-    color: var(--sidebar-muted-foreground);
-    font-size: var(--ui-font-small);
-    line-height: 1.5;
-  }
-  .empty-connections strong { display: block; margin-bottom: 12px; color: var(--sidebar-foreground); font-weight: 500; }
-  .empty-connections button {
-    min-height: 30px;
-    padding: 4px 10px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--sidebar-foreground);
-    font: inherit;
-    cursor: default;
-  }
-  .empty-connections button:hover { background: var(--sidebar-control-surface); }
   .sidebar-footer { flex: none; padding: 8px; border-top: 1px solid var(--sidebar-border); }
   .settings-button {
     display: flex;
@@ -1106,7 +1081,7 @@
   .list:focus {
     outline: none;
   }
-  .list:focus-visible {
+  .list:focus-visible:has([role="treeitem"]) {
     outline: none;
     box-shadow: inset 2px 0 var(--focus-ring);
   }

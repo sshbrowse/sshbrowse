@@ -388,6 +388,8 @@
         } else {
           terminalFocusRequest++;
         }
+      } else {
+        document.querySelector<HTMLElement>(".empty-action.primary")?.focus();
       }
     });
   }
@@ -2427,11 +2429,15 @@
         </div>
       {/each}
       {#if sessions.length === 0}
+        {@const firstRun = connections.loaded && connections.list.length === 0}
         <div class="empty" role="region" aria-labelledby="empty-session-title">
-          <h1 id="empty-session-title">Open a session</h1>
-          <p>Choose a saved connection or enter a host.</p>
+          <h1 id="empty-session-title">{firstRun ? "Get started" : "Open a session"}</h1>
+          <p>{firstRun ? "Save a connection or open a session without saving it." : "Choose a saved connection or enter a host."}</p>
           <div class="empty-actions">
-            <button class="empty-action primary" onclick={(event) => openNewTabPicker(event.currentTarget)}>Open session</button>
+            {#if firstRun}
+              <button class="empty-action primary" onclick={() => newConnection()}>New connection</button>
+            {/if}
+            <button class="empty-action" class:primary={!firstRun} onclick={(event) => openNewTabPicker(event.currentTarget)}>Open session</button>
             <button class="empty-action" onclick={newLocalTerminal}>Local terminal</button>
           </div>
         </div>

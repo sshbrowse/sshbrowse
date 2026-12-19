@@ -5,7 +5,7 @@ import type { Connection } from "../../bindings/sshbrowse/internal/profile/model
 
 export type ConnectionFormMode = "new" | "edit" | "bookmark" | "duplicate";
 
-export const connections = $state<{ list: Connection[] }>({ list: [] });
+export const connections = $state<{ list: Connection[]; loaded: boolean }>({ list: [], loaded: false });
 export const folders = $state<{ list: string[] }>({ list: [] });
 
 // Go slices arrive as null when empty, hence the fallbacks here and in the form.
@@ -16,6 +16,7 @@ export async function loadConnections(): Promise<void> {
   ]);
   connections.list = loadedConnections ?? [];
   folders.list = loadedFolders ?? [];
+  connections.loaded = true;
 }
 
 export async function saveConnection(connection: Connection): Promise<Connection> {
