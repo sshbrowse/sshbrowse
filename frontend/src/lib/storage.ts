@@ -20,6 +20,7 @@ export const preferenceKeys = {
   terminalPasteWarningsDisabled: "sshbrowse.terminal.pasteWarningsDisabled",
   terminalPasteDelayMs: "sshbrowse.terminal.pasteDelayMs",
   terminalSendLinesEnabled: "sshbrowse.terminal.sendLinesEnabled",
+  sftpOverrideEnabled: "sshbrowse.terminal.sftpOverrideEnabled",
   sftpExecutable: "sshbrowse.terminal.sftpExecutable",
   themeName: "sshbrowse.appearance.theme",
   customPalette: "sshbrowse.appearance.customPalette",
@@ -159,6 +160,14 @@ function readUiSize(storage: PreferenceStorage): UiSize {
 function readTerminalFontSize(storage: PreferenceStorage): number {
   const value = Number(readValue(storage, preferenceKeys.terminalFontSize));
   return Number.isInteger(value) && value >= 8 && value <= 32 ? value : 14;
+}
+
+// Keep machine-local executable preferences outside the portable preferences.
+export function loadSFTPOverride(storage: PreferenceStorage) {
+  const executable = readValue(storage, preferenceKeys.sftpExecutable) ?? "";
+  const enabled = readValue(storage, preferenceKeys.sftpOverrideEnabled);
+  // Before the switch existed, a nonempty path was an active override.
+  return { executable, enabled: enabled === null ? executable !== "" : enabled === "true" };
 }
 
 export function loadBroadcastMode(storage: PreferenceStorage): BroadcastMode {
