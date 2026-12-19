@@ -4,16 +4,28 @@ import { stripTypeScriptTypes } from "node:module";
 import vm from "node:vm";
 import { parse, print } from "svelte/compiler";
 
-// Run App's own actions and event registrations without mounting the desktop UI.
-const source = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
-const { instance } = parse(source, { modern: true });
-assert.ok(instance, "missing App instance script");
-const statements = instance.content.body;
+// Run component actions and event registrations without mounting the desktop UI.
+function instanceScript(path: string) {
+  const source = readFileSync(new URL(path, import.meta.url), "utf8");
+  const { instance } = parse(source, { modern: true });
+  assert.ok(instance, `missing instance script in ${path}`);
+  return instance.content.body;
+}
+
+const statements = instanceScript("../src/App.svelte");
 
 export function appActions(...names: string[]) {
+  return actionsFor(statements, names);
+}
+
+export function terminalPaneActions(...names: string[]) {
+  return actionsFor(instanceScript("../src/lib/TerminalPane.svelte"), names);
+}
+
+function actionsFor(body: typeof statements, names: string[]) {
   const actions = names.map((name) => {
-    const action = statements.find((node) => node.type === "FunctionDeclaration" && node.id?.name === name);
-    assert.ok(action, `missing App action ${name}`);
+    const action = body.find((node) => node.type === "FunctionDeclaration" && node.id?.name === name);
+    assert.ok(action, `missing component action ${name}`);
     return print(action).code;
   });
   return new vm.Script(stripTypeScriptTypes(actions.join("\n")));

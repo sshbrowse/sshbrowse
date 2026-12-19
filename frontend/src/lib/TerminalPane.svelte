@@ -94,6 +94,7 @@
   } from "./terminalSearch";
 
   const fileDropEvent = "window:filesDropped";
+  const maximumStartupInput = 64 * 1024;
 
   let {
     sessionId,
@@ -188,11 +189,14 @@
   let programName: "shell" | SessionCommand = $derived(connection === null ? "shell" : command);
 
   let container: HTMLDivElement;
+  let searchArea: HTMLDivElement;
   let terminal: SearchableTerminal;
   let fit: FitAddon;
   let search: TerminalSearchSession | undefined;
   let searchInput = $state<HTMLInputElement | undefined>(undefined);
   let searchOpen = $state(false);
+  let searchAtBottom = $state(false);
+  let bannersAtTop = $state(false);
   let searchQuery = $state("");
   let searchCaseSensitive = $state(false);
   let searchError = $state("");
@@ -206,6 +210,8 @@
   let loggingRevision = 0;
   let disposed = false;
   let status = $state<SessionStatus>("connecting");
+  let startupInput = "";
+  let startupInputBlocked = $state(false);
   let canSendLines = $derived(sendLinesEnabled && status === "live" && processInstanceId !== null);
   let exitCode = $state<number | null>(null);
   let fontSize = $state(14);
@@ -249,6 +255,60 @@
     }
   }
 
+  // xterm returns zero-based buffer coordinates with an exclusive end.
+  function positionSearch() {
+    const form = searchInput?.form;
+    if (disposed || !form) return;
+    const range = terminal.getSelectionPosition();
+    if (!range || !searchResult.resultCount) {
+      bannersAtTop = false;
+      return;
+    }
+    const screen = container.querySelector(".xterm-screen")?.getBoundingClientRect();
+    if (!screen) return;
+    const bar = form.getBoundingClientRect();
+    const rowHeight = screen.height / terminal.rows;
+    const viewport = terminal.buffer.active.viewportY;
+    const top = screen.top + (range.start.y - viewport) * rowHeight;
+    const bottom = screen.top + (range.end.y - viewport + (range.end.x ? 1 : 0)) * rowHeight;
+    const right = range.start.y === range.end.y
+      ? screen.left + range.end.x * screen.width / terminal.cols
+      : screen.right;
+    const area = searchArea.getBoundingClientRect();
+    const pane = container.getBoundingClientRect();
+    const bannerHeight = pane.height - area.height;
+    const hitsBanner = bannerHeight > 0 && (bannersAtTop ? top < area.top : bottom > area.bottom);
+    if (!hitsBanner && (top >= bar.bottom || bottom <= bar.top || right <= bar.left)) return;
+
+    // Prefer opposite edges. Stack both controls when the match is near an edge.
+    const above = top - pane.top;
+    const below = pane.bottom - bottom;
+    const searchHeight = bar.height + parseFloat(getComputedStyle(form).marginBottom);
+    if (above >= searchHeight && below >= bannerHeight) {
+      searchAtBottom = false;
+      bannersAtTop = false;
+    } else if (below >= searchHeight && above >= bannerHeight) {
+      searchAtBottom = true;
+      bannersAtTop = bannerHeight > 0;
+    } else {
+      searchAtBottom = below > above;
+      bannersAtTop = bannerHeight > 0 && above >= below;
+    }
+  }
+
+  $effect(() => {
+    const form = searchInput?.form;
+    if (!form) return;
+    const observer = new ResizeObserver(positionSearch);
+    observer.observe(form);
+    observer.observe(searchArea);
+    const scroll = terminal.onScroll(positionSearch);
+    return () => {
+      observer.disconnect();
+      scroll.dispose();
+    };
+  });
+
   function createSearchSession() {
     search = new TerminalSearchSession(terminal, terminal.searchSelectionCopy, {
       isQueryFocused: () => selected && shortcutsEnabled && document.hasFocus()
@@ -256,6 +316,7 @@
       onResults: (result) => {
         if (!disposed && searchOpen) {
           searchResult = result;
+          void tick().then(positionSearch);
         }
       },
       onError: (message) => {
@@ -280,6 +341,8 @@
 
   function closeSearch() {
     searchOpen = false;
+    searchAtBottom = false;
+    bannersAtTop = false;
     // Disposal also cancels pending output refreshes before ordinary selection resumes.
     search?.dispose();
     search = undefined;
@@ -468,6 +531,17 @@
   }
 
   function routeTerminalData(input: string) {
+    if (startupInputBlocked) return;
+    if (status === "connecting") {
+      // Never send just the suffix of a command typed across the Open boundary.
+      if (startupInput.length + input.length > maximumStartupInput) {
+        startupInput = "";
+        startupInputBlocked = true;
+      } else {
+        startupInput += input;
+      }
+      return;
+    }
     for (const segment of splitTerminalInput(input)) {
       if (processInstanceId !== null && status === "live") {
         oninput({ sessionId, processInstanceId, ...segment });
@@ -584,6 +658,10 @@
   }
 
   function setStatus(next: SessionStatus) {
+    if (next === "closed") {
+      startupInput = "";
+      startupInputBlocked = false;
+    }
     status = next;
     onstatus(next);
   }
@@ -665,8 +743,12 @@
     return bytes;
   }
 
-  async function connect(focusWhenReady: boolean) {
+  async function connect(focusOnStart: boolean) {
     setStatus("connecting");
+    // Hand off focus now, before startup can fail or the user moves elsewhere.
+    if (focusOnStart && selected && !searchOpen) {
+      terminal.focus();
+    }
     exitCode = null;
     const newProcessInstanceId = nextProcessInstanceId++;
     loggingProcessId = newProcessInstanceId;
@@ -701,11 +783,13 @@
       return;
     }
     setStatus("live");
+    if (startupInput) {
+      // Only this process was the target when the input was typed.
+      oninput({ sessionId, processInstanceId: newProcessInstanceId, input: startupInput, mirrorToBroadcast: false });
+      startupInput = "";
+    }
     // A fit while Open was pending was not sent to the new process.
     requestResize(terminal.cols, terminal.rows);
-    if (focusWhenReady && selected && !searchOpen) {
-      terminal.focus();
-    }
   }
 
   // Scrollback is kept; the new session starts below the old output.
@@ -963,6 +1047,7 @@
 
     return () => {
       disposed = true;
+      startupInput = "";
       pasteController?.abort();
       observer.disconnect();
       offData();
@@ -1085,12 +1170,13 @@
 <div
   id={dropTargetId}
   class="pane"
+  class:banners-top={bannersAtTop}
   data-terminal-session-id={sessionId}
   data-file-drop-target={status === "live" && shortcutsEnabled ? "" : undefined}
   onfocusin={onfocus}
   onfocusout={() => onfocusout(sessionId)}
 >
-  <div class="terminal-area">
+  <div class="terminal-area" bind:this={searchArea}>
     {#if loggingState?.error || loggingActionError}
       <div class="logging-error" role="alert">
         {loggingActionError || (loggingState?.error ? `Logging failed: ${loggingState.error}` : "")}
@@ -1107,7 +1193,7 @@
       oncontextmenucapture={handleTerminalContextMenu}
     ></div>
     {#if searchOpen}
-      <form class="terminal-search" role="search" aria-label="Search terminal output" onsubmit={(event) => event.preventDefault()}>
+      <form class="terminal-search" class:bottom={searchAtBottom} role="search" aria-label="Search terminal output" onsubmit={(event) => event.preventDefault()}>
         <input
           bind:this={searchInput}
           bind:value={searchQuery}
@@ -1121,7 +1207,7 @@
           onfocus={() => search?.refresh()}
           onblur={() => search?.clearActiveDecoration()}
         />
-        <span class="search-results" role="status" aria-live="polite">{searchError || searchResultLabel}</span>
+        <span class="search-results" role="status" aria-live="polite" title={searchError || searchResultLabel}>{searchError || searchResultLabel}</span>
         <button type="button" class:active={searchCaseSensitive} aria-label="Match case" aria-pressed={searchCaseSensitive} title="Match case" onkeydown={handleSearchKeydown} onclick={() => { searchCaseSensitive = !searchCaseSensitive; updateSearch(); }}>Aa</button>
         <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!searchQuery || searchResult.resultCount === 0} onkeydown={handleSearchKeydown} onclick={() => navigateSearch("previous")}><ChevronUp size={15} /></button>
         <button type="button" aria-label="Next match" title="Next match (Enter)" disabled={!searchQuery || searchResult.resultCount === 0} onkeydown={handleSearchKeydown} onclick={() => navigateSearch("next")}><ChevronDown size={15} /></button>
@@ -1129,6 +1215,12 @@
       </form>
     {/if}
   </div>
+  {#if startupInputBlocked}
+    <div class="banner" role="alert">
+      <span>Startup input was too long. Nothing was sent.</span>
+      <button onclick={() => { startupInputBlocked = false; terminal.focus(); }}>Resume typing</button>
+    </div>
+  {/if}
   {#if dropError}
     <div class="banner" role="alert">
       <span>{dropError}</span>
@@ -1137,9 +1229,9 @@
   {/if}
   {#if pasteProgress}
     <div class="banner paste-progress">
-      <progress aria-label="Paste progress" value={pasteProgress.sent} max={pasteProgress.total}></progress>
+      <progress aria-label="Paste progress" title={`${pasteProgress.sent} of ${pasteProgress.total} lines sent`} value={pasteProgress.sent} max={pasteProgress.total}></progress>
       <span>{pasteProgress.sent} of {pasteProgress.total} lines sent</span>
-      <button type="button" onclick={cancelPacedPaste}>Cancel paste</button>
+      <button type="button" aria-label="Cancel paste" onclick={cancelPacedPaste}>Cancel<span> paste</span></button>
     </div>
   {/if}
   {#if pasteError && !pasteProgress}
@@ -1157,7 +1249,7 @@
           <span class="exit-tooltip" id={`${sessionId}-exit-code`} role="tooltip">Exit code: {exitCode}</span>
         {/if}
       </span>
-      <button onclick={reconnect}>{connection === null ? "Restart" : "Reconnect"} ⏎</button>
+      <button onclick={reconnect} title={exitCode !== null ? `Exit code: ${exitCode}` : undefined}>{connection === null ? "Restart" : "Reconnect"} ⏎</button>
     </div>
   {/if}
 </div>
@@ -1175,6 +1267,7 @@
 <style>
   .pane {
     position: relative;
+    container-type: size;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -1183,17 +1276,21 @@
     min-height: 0;
     background: var(--terminal-background);
   }
+  .pane.banners-top {
+    flex-direction: column-reverse;
+  }
   .term {
-    position: relative;
-    flex: 1;
-    width: 100%;
-    min-height: 0;
+    /* Keep the PTY at full size while Find and banners share the overlay. */
+    position: absolute;
+    inset: 0;
+    isolation: isolate;
     overflow: hidden;
     background: var(--terminal-background);
   }
   .terminal-area {
-    position: relative;
     display: flex;
+    flex-direction: column;
+    align-items: flex-end;
     flex: 1;
     min-width: 0;
     min-height: 0;
@@ -1240,11 +1337,15 @@
   .term :global(.xterm-viewport) {
     background: var(--terminal-background);
   }
+  /* xterm can retain cell backgrounds after Find closes. Tint the removable
+     match overlays instead, leaving the terminal's own colors intact. */
+  .term :global(.xterm-find-result-decoration) {
+    background: rgb(255 202 49 / 22%);
+  }
   .terminal-search {
-    position: absolute;
+    position: relative;
     z-index: 3;
-    top: 8px;
-    right: 8px;
+    margin: 8px;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -1257,6 +1358,9 @@
     color: var(--text-primary);
     font: var(--ui-font-small) var(--font-ui);
     box-shadow: var(--shadow-panel);
+  }
+  .terminal-search.bottom {
+    margin-top: auto;
   }
   .terminal-search input {
     flex: 1;
@@ -1299,16 +1403,50 @@
   .terminal-search button:disabled {
     opacity: 0.4;
   }
+  @container (max-height: 240px) and (max-width: 320px) {
+    .terminal-search {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      margin: 2px;
+      width: calc(100% - 4px);
+      max-width: 240px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .terminal-search input, .search-results {
+      grid-column: span 2;
+      min-width: 0;
+      padding: 0 2px;
+    }
+    .terminal-search input, .terminal-search button {
+      width: 100%;
+      height: 20px;
+    }
+    .search-results {
+      font-size: var(--ui-font-tiny);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pane:has(.terminal-search) .paste-progress span {
+      display: none;
+    }
+  }
+  @container (max-height: 240px) and (max-width: 220px) {
+    .pane:has(.terminal-search) .closed-status {
+      display: none;
+    }
+  }
   .terminal-search input:focus,
   .terminal-search button:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
   .banner {
-    position: absolute;
-    left: 50%;
-    bottom: 16px;
-    transform: translateX(-50%);
+    position: relative;
+    align-self: center;
+    margin-bottom: 16px;
+    max-width: calc(100% - 24px);
     display: flex;
     gap: 12px;
     align-items: center;
@@ -1346,7 +1484,6 @@
   }
   .paste-progress {
     width: max-content;
-    max-width: calc(100% - 24px);
     flex-wrap: wrap;
   }
   .paste-progress progress {
@@ -1362,5 +1499,21 @@
     background: var(--accent);
     color: var(--accent-foreground);
     font: inherit;
+  }
+  @container (max-width: 320px) or (max-height: 240px) {
+    .banner {
+      max-width: calc(100% - 8px);
+      margin-bottom: 2px;
+      padding: 1px 3px;
+      gap: 4px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .banner button {
+      padding: 2px 4px;
+    }
+    .paste-progress progress {
+      flex-basis: 16px;
+    }
   }
 </style>

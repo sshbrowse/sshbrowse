@@ -6,8 +6,14 @@
   with **Shell > Import from SSH Config…**. Organize them in sidebar folders.
 - Double-click a saved connection, or enter `user@host:port` in the new-tab picker.
   The **Shell** menu also opens local terminals.
-- The tab bar's **+** button and **Shell > New Tab…** open a separate tab even
-  when tiling is on. Use Cmd+T on macOS or Ctrl+Shift+N on Linux and Windows.
+- Open the new-tab picker with **+**, Cmd+T on macOS or Ctrl+Shift+N on Linux
+  and Windows. A single exact name or host match is selected automatically.
+  After you change an imported host, its old alias stays searchable but no
+  longer selects that connection. Use the arrows to choose another result.
+- Enter opens a new tab. Shift+Enter or **Add tile** opens the selected result
+  alongside the current session when the tab has room, even with tiling off.
+- Cmd+Shift+T on macOS or Ctrl+Shift+T on Linux and Windows opens a local
+  terminal in a new tab, even with tiling on.
 - Enable **View > Toggle Tiling Mode** to open saved connections from the sidebar
   as tiles, up to 12 per tab. To open one in its own tab, right-click it and
   choose **Connect in New Tab**.

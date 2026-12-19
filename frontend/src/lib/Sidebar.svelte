@@ -752,7 +752,7 @@
       selection = focusContextConnection(selection, connection.id, visibleIds);
       showWindowsSidebarMenu(event, "saved-connection", connection.id);
     }}
-    ondblclick={() => onopen(connection, false)}
+    ondblclick={() => onopen(connection)}
     onkeydown={(event) => {
       if (event.target !== event.currentTarget || event.isComposing) {
         return;

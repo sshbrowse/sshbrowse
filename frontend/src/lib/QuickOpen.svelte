@@ -4,29 +4,28 @@
   import { parseDestination } from "./connections.svelte";
   import { errorMessage } from "./errors";
   import { isComposingKey } from "./formKeyboard";
-  import { quickOpenRank } from "./quickOpenRanking";
+  import { quickOpenResults, type QuickOpenRow } from "./quickOpenRanking";
   import { currentPlatform, shortcutLabel } from "./shortcuts";
 
   let {
     connections,
+    canTile,
     onpick,
-    onlocal,
     onclose,
   }: {
     connections: Connection[];
-    onpick: (connection: Connection) => void;
-    onlocal: () => void;
+    canTile: boolean;
+    onpick: (connection: Connection | null, asTile: boolean) => void;
     onclose: () => void;
   } = $props();
-
-  // The list is the typed text as a destination first, then saved matches.
-  type Row = { kind: "connect"; text: string } | { kind: "saved"; connection: Connection };
 
   let dialog: HTMLDialogElement;
   let listbox: HTMLUListElement;
   let pressedBackdrop = false;
   let query = $state("");
-  let selected = $state(0);
+  let results = $derived(quickOpenResults(connections, query));
+  let rows = $derived(results.rows);
+  let selected = $derived(results.selected);
   let error = $state("");
   const componentId = $props.id();
   const headingId = `${componentId}-heading`;
@@ -53,45 +52,19 @@
     return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
   }
 
-  let rows = $derived.by((): Row[] => {
-    const text = query.trim();
-    const needle = text.toLowerCase();
-    const saved: Row[] = connections
-      .map((connection, index) => ({ connection, index, rank: quickOpenRank(connection, needle) }))
-      .filter((entry) => entry.rank >= 0)
-      .sort((a, b) => a.rank - b.rank || a.index - b.index)
-      .map((entry) => ({ kind: "saved", connection: entry.connection }));
-    if (text === "") {
-      return saved;
-    }
-    return [{ kind: "connect", text }, ...saved];
-  });
-
-  // A saved match is the default choice when there is one; the typed
-  // destination is one arrow-up away. With no match, connecting is the default.
-  $effect(() => {
-    query;
-    selected = rows.length > 1 && rows[0].kind === "connect" ? 1 : 0;
-    error = "";
-  });
-
   $effect(() => {
     selected;
     rows;
     listbox?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   });
 
-  async function pick(row: Row) {
-    if (row.kind === "saved") {
-      dialog.close();
-      onpick(row.connection);
-      return;
-    }
+  async function pick(row: QuickOpenRow, asTile = false) {
+    if (asTile && !canTile) return;
     try {
-      const connection = await parseDestination(row.text);
+      const connection = row.kind === "saved" ? row.connection : await parseDestination(row.text);
       if (!dialog.open) return;
       dialog.close();
-      onpick(connection);
+      onpick(connection, asTile);
     } catch (err) {
       error = errorMessage(err);
     }
@@ -110,12 +83,12 @@
     } else if (event.key === "Enter") {
       event.preventDefault();
       if (rows[selected]) {
-        pick(rows[selected]);
+        pick(rows[selected], event.shiftKey);
       }
     }
   }
 
-  function optionId(row: Row): string {
+  function optionId(row: QuickOpenRow): string {
     return `${componentId}-option-${row.kind === "connect" ? "connect" : `saved-${encodeURIComponent(row.connection.id)}`}`;
   }
 </script>
@@ -141,6 +114,7 @@
     <!-- svelte-ignore a11y_autofocus -- a modal dialog is the one place autofocus is right -->
     <input
       bind:value={query}
+      oninput={() => error = ""}
       {onkeydown}
       role="combobox"
       aria-label="Search connections or enter a host"
@@ -162,8 +136,7 @@
         role="option"
         aria-selected={index === selected}
         class:selected={index === selected}
-        onmousedown={() => pick(row)}
-        onmouseenter={() => (selected = index)}
+        onmousedown={(event) => { if (event.button === 0) pick(row); }}
       >
         {#if row.kind === "connect"}
           <span class="row-copy">
@@ -184,8 +157,11 @@
   </ul>
   {#if error}<p class="error">{error}</p>{/if}
   <div class="footer">
-    <span>↑↓ to navigate</span><span>↵ to open</span><span>esc to close</span>
-    <button onclick={() => { dialog.close(); onlocal(); }} title={`New local terminal (${newLocalShortcut})`}>Local terminal</button>
+    <span>↑↓ Navigate</span><span>↵ New tab</span><span>Esc Close</span>
+    {#if canTile}
+      <button disabled={!rows[selected]} onclick={() => pick(rows[selected], true)} aria-keyshortcuts="Shift+Enter">Add tile ⇧↵</button>
+    {/if}
+    <button onclick={() => { dialog.close(); onpick(null, false); }} title={`New local terminal (${newLocalShortcut})`}>Local terminal</button>
   </div>
 </dialog>
 
@@ -265,8 +241,11 @@
     border-radius: var(--radius-control);
     cursor: default;
   }
+  li:hover { background: var(--control-hover); }
   li.selected {
     background: var(--selection);
+    box-shadow: inset 3px 0 var(--accent);
+    border-color: var(--focus-ring);
     color: var(--text-primary);
   }
   .row-copy {
@@ -316,8 +295,10 @@
     align-items: center;
     flex-wrap: wrap;
   }
-  .footer button {
+  .footer button:first-of-type {
     margin-left: auto;
+  }
+  .footer button {
     padding: 4px 7px;
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
@@ -325,7 +306,8 @@
     color: var(--text-secondary);
     font: inherit;
   }
-  .footer button:hover {
+  .footer button:disabled { opacity: .5; }
+  .footer button:hover:not(:disabled) {
     background: var(--control-hover);
     color: var(--text-primary);
   }

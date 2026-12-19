@@ -18,6 +18,7 @@
     connections,
     interfaceScale,
     onsave,
+    onconnect,
     ondelete,
     onclose,
   }: {
@@ -26,7 +27,8 @@
     folders: string[];
     connections: Connection[];
     interfaceScale: number;
-    onsave: (connection: Connection, connectAfterSave: boolean) => Promise<void>;
+    onsave: (connection: Connection) => Promise<Connection>;
+    onconnect: (connection: Connection) => void;
     ondelete: (id: string) => Promise<void>;
     onclose: () => void;
   } = $props();
@@ -200,10 +202,12 @@
       validateJump = true;
       if (jumpError) return focusField("jump");
 
-      const saved = { ...$state.snapshot(draft), ...route, host: draft.host.trim(), port: Number(port) };
-      for (const { field } of tunnels) saved[field] = forwards[field].split("\n");
-      await onsave(saved, connectAfterSave);
-      dialog.close(); // fires the dialog's close event, which calls onclose
+      const connection = { ...$state.snapshot(draft), ...route, host: draft.host.trim(), port: Number(port) };
+      for (const { field } of tunnels) connection[field] = forwards[field].split("\n");
+      const saved = await onsave(connection);
+      // Let the native dialog restore focus before selecting the new terminal.
+      dialog.close();
+      if (connectAfterSave) onconnect(saved);
     } catch (err) {
       error = errorMessage(err);
     } finally {
