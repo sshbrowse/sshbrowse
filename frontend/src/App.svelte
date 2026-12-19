@@ -92,6 +92,7 @@
     type LiveBroadcastWriter,
   } from "./lib/liveBroadcast";
   import { isTerminalTargetCurrent, utf8ByteLength, type TerminalInputEvent } from "./lib/terminalInput";
+  import { createTerminalWriter } from "./lib/terminalWriter";
   import { sendPacedPaste, writePasteWithTimeout, type PacedPasteProgress } from "./lib/terminalPaste";
   import {
     connections,
@@ -281,7 +282,10 @@
   let liveBroadcastGeneration = $state(0);
   let liveBroadcastError = $state("");
   let liveBroadcastWriter: LiveBroadcastWriter | null = null;
-  const broadcastSender = createBroadcastSender(Sessions.Write);
+  const terminalWriter = createTerminalWriter(Sessions.Write, (error) => {
+    operationError = `Terminal input failed: ${errorMessage(error)}`;
+  });
+  const broadcastSender = createBroadcastSender(terminalWriter.write);
 
   interface ActivePaste {
     controller: AbortController;
@@ -451,6 +455,16 @@
     }
   }
 
+  function broadcastInputError(snapshot: readonly BroadcastSnapshot[]): string | null {
+    if (snapshot.some((target) => activePastes.has(target.processInstanceId))) {
+      return "Cancel the paste or wait for it to finish.";
+    }
+    if (snapshot.some((target) => terminalWriter.isBusy(target.processInstanceId))) {
+      return "Wait for pending terminal input to finish.";
+    }
+    return null;
+  }
+
   function startLiveBroadcast(): string | null {
     liveBroadcastError = "";
     const snapshot = currentBroadcastRecipients;
@@ -460,14 +474,13 @@
       return setupError;
     }
 
-    if (snapshot.some((target) => activePastes.has(target.processInstanceId))) {
-      return "Cancel the paste or wait for it to finish.";
-    }
+    const inputError = broadcastInputError(snapshot);
+    if (inputError !== null) return inputError;
 
     const capturedSnapshot = snapshot.map((target) => ({ ...target }));
     liveBroadcastGeneration++;
     let writer: LiveBroadcastWriter;
-    writer = createLiveBroadcastWriter(capturedSnapshot, Sessions.Write, (reason) => {
+    writer = createLiveBroadcastWriter(capturedSnapshot, terminalWriter.write, (reason) => {
       if (liveBroadcastWriter === writer) {
         stopLiveBroadcast(reason);
       }
@@ -562,10 +575,10 @@
   }
 
   function sendBroadcastCommand(recipients: readonly BroadcastSnapshot[], command: string) {
-    if (recipients.some((target) => activePastes.has(target.processInstanceId))) {
-      throw new Error("Cancel the paste or wait for it to finish.");
-    }
-    return broadcastSender.send(recipients, command);
+    const inputError = broadcastInputError(recipients);
+    if (inputError !== null) throw new Error(inputError);
+    const release = terminalWriter.reserveAll(recipients.map((target) => target.processInstanceId));
+    return broadcastSender.send(recipients, command).finally(release);
   }
 
   async function pasteTerminalLines(
@@ -604,7 +617,16 @@
         if (writer !== null) {
           return writer.writePasteLine(line, controller.signal, trackWrite);
         }
-        const pending = Sessions.Write(processInstanceId, line);
+        // Replies can arrive during a paste or its delay. Give them one shared deadline.
+        const deadline = Date.now() + defaultLiveBroadcastWriteTimeoutMs;
+        let previous;
+        while ((previous = terminalWriter.pendingWrite(processInstanceId))) {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) throw new Error("Timed out waiting for terminal replies.");
+          await writePasteWithTimeout(previous, remaining, controller.signal);
+          if (controller.signal.aborted) return false;
+        }
+        const pending = terminalWriter.write(processInstanceId, line);
         trackWrite(processInstanceId, pending);
         await writePasteWithTimeout(pending, defaultLiveBroadcastWriteTimeoutMs);
         return true;
@@ -624,6 +646,7 @@
   function updateTerminalProcess(session: AppSession, processInstanceId: number | null) {
     const previous = session.processInstanceId;
     if (previous !== null && previous !== processInstanceId) {
+      terminalWriter.retire(previous);
       const paste = activePastes.get(previous);
       paste?.controller.abort();
       paste?.retire();
@@ -666,14 +689,10 @@
       }
       return;
     }
-    if (liveBroadcast !== null) {
-      const target = liveBroadcast.snapshot.find(
-        (candidate) => candidate.logicalSessionId === event.sessionId && candidate.processInstanceId === event.processInstanceId,
-      );
-      if (!event.mirrorToBroadcast && target === undefined) {
-        Sessions.Write(event.processInstanceId, event.input).catch(console.error);
-        return;
-      }
+    const target = liveBroadcast?.snapshot.find(
+      (candidate) => candidate.logicalSessionId === event.sessionId && candidate.processInstanceId === event.processInstanceId,
+    );
+    if (liveBroadcast !== null && (event.mirrorToBroadcast || target !== undefined)) {
       const invalidationReason = liveBroadcastSnapshotInvalidationReason(
         liveBroadcast.snapshot,
         sessions,
@@ -694,7 +713,7 @@
       }
       return;
     }
-    Sessions.Write(event.processInstanceId, event.input).catch(console.error);
+    terminalWriter.enqueue(event.processInstanceId, event.input);
   }
 
   $effect(() => {

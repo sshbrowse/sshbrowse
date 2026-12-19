@@ -6,6 +6,7 @@ import { appActions } from "./appScript.ts";
 import { createLiveBroadcastWriter, liveBroadcastLayoutInvalidationReason, liveBroadcastSnapshotInvalidationReason, maximumLiveBroadcastQueuedBytes } from "../src/lib/liveBroadcast.ts";
 import { detachSession, focusedSessionId, selectSession, tileTab } from "../src/lib/workspace.ts";
 import { isTerminalTargetCurrent, utf8ByteLength } from "../src/lib/terminalInput.ts";
+import { createTerminalWriter } from "../src/lib/terminalWriter.ts";
 import type { Tab } from "../src/lib/tabs.ts";
 
 const tabs: Tab[] = [
@@ -44,7 +45,7 @@ for (const [action, reason, focusedId] of [
       liveBroadcast: { snapshot }, liveBroadcastWriter: writer, liveBroadcastGeneration: 1, liveBroadcastError: "",
       liveBroadcastLayoutInvalidationReason, liveBroadcastSnapshotInvalidationReason,
       detachSessionState: detachSession, tileTabState: tileTab,
-      focusedSessionId, isTerminalTargetCurrent, Sessions: { Write: write }, console,
+      focusedSessionId, isTerminalTargetCurrent, terminalWriter: createTerminalWriter(write, assert.fail),
     });
     actions.runInContext(state);
     writer.enqueue("discard");
@@ -69,7 +70,7 @@ for (const [encoding, interrupt] of [["legacy", "\x03"], ["Kitty", "\x1b[99;5u"]
     const context = vm.createContext({
       sessions, activePastes, liveBroadcast: null, liveBroadcastWriter: null, liveBroadcastGeneration: 0,
       isTerminalTargetCurrent, utf8ByteLength, maximumLiveBroadcastQueuedBytes, console,
-      Sessions: { Write: async (_id: number, input: string) => { writes.push(input); } },
+      terminalWriter: createTerminalWriter(async (_id, input) => { writes.push(input); }, assert.fail),
     });
     actions.runInContext(context);
     const route = (input: string, mirrorToBroadcast: boolean) =>
