@@ -44,6 +44,7 @@
   } from "./lib/shortcuts";
   import {
     maximumTabs,
+    maximumWorkspaceSessions,
     sessionDisplayLabel,
     sessionDisplayLabels,
     sessionIds,
@@ -221,7 +222,6 @@
   let moving = $state<Connection[] | null>(null);
   let folderAction = $state<FolderAction | null>(null);
   let picking = $state(false);
-  let pickerTilingMode = false;
   let importing = $state<{ scan: SSHConfigScan; firstRun: boolean; initialError?: string } | null>(null);
   let connectionDialog = $state<{ dismiss: () => void }>();
   let moveDialog = $state<{ dismiss: () => void }>();
@@ -1275,21 +1275,17 @@
     }
   }
 
-  function openPicker(useTiling = tilingMode, opener?: HTMLButtonElement) {
+  function openNewTabPicker(opener?: HTMLButtonElement) {
     if (!modalDialogOpen() && !scanningImport) {
       closeBroadcastBar(false);
       rememberDialogFocus(opener);
-      pickerTilingMode = useTiling;
       picking = true;
     }
   }
 
-  function openNewTabPicker(opener?: HTMLButtonElement) {
-    openPicker(false, opener);
-  }
-
-  function openPickerSelection(connection: Connection | null) {
-    if (openTab(connection, true, pickerTilingMode)) {
+  function openFromDialog(connection: Connection | null, asTile: boolean) {
+    if (openTab(connection, true, asTile)) {
+      // Restoring focus to the opener would reselect the previous tile.
       dialogReturnFocus = null;
     }
   }
@@ -1305,7 +1301,7 @@
 
   function newLocalTerminal() {
     if (!modalDialogOpen() && !scanningImport) {
-      openTab(null);
+      openTab(null, true, false);
     }
   }
 
@@ -1618,15 +1614,13 @@
     }
   }
 
-  async function save(connection: Connection, connectAfterSave = false) {
+  async function save(connection: Connection) {
     const saved = await saveConnection(connection);
     const session = sessions.find((candidate) => candidate.id === bookmarkingSessionId);
     if (session) {
       session.connection = saved;
     }
-    if (connectAfterSave) {
-      openTab(saved);
-    }
+    return saved;
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -2402,7 +2396,7 @@
           <h1 id="empty-session-title">Open a session</h1>
           <p>Choose a saved connection or enter a host.</p>
           <div class="empty-actions">
-            <button class="empty-action primary" onclick={(event) => openPicker(tilingMode, event.currentTarget)}>Open session</button>
+            <button class="empty-action primary" onclick={(event) => openNewTabPicker(event.currentTarget)}>Open session</button>
             <button class="empty-action" onclick={newLocalTerminal}>Local terminal</button>
           </div>
         </div>
@@ -2487,7 +2481,8 @@
     connections={connections.list}
     mode={editing.mode}
     folders={folderNames()}
-    onsave={(connection, connectAfterSave) => save(connection, connectAfterSave)}
+    onsave={save}
+    onconnect={(connection) => openFromDialog(connection, tilingMode)}
     ondelete={deleteConnection}
     onclose={() => { editing = null; closeDialog(); }}
   />
@@ -2512,7 +2507,13 @@
   <FolderDialog bind:this={folderDialog} action={folderAction} oncreate={createFolder} onrename={renameFolder} onclose={() => { folderAction = null; closeDialog(); }} />
 {/if}
 {#if picking}
-  <QuickOpen bind:this={quickOpenDialog} connections={connections.list} onpick={openPickerSelection} onlocal={() => openPickerSelection(null)} onclose={() => { picking = false; closeDialog(); }} />
+  <QuickOpen
+    bind:this={quickOpenDialog}
+    connections={connections.list}
+    canTile={activeTab !== null && sessionIds(activeTab).length < maximumWorkspaceSessions}
+    onpick={openFromDialog}
+    onclose={() => { picking = false; closeDialog(); }}
+  />
 {/if}
 {#if importing}
   <SSHConfigImport

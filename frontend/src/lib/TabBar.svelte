@@ -41,8 +41,10 @@
   let dropTargetId = $state<number | null>(null);
   let dropState = $state<DropState>(null);
   let tabbar: HTMLDivElement;
+  let tabbarWidth = $state(0);
 
   $effect(() => {
+    if (!tabbarWidth) return;
     const selectedId = activeId;
     void tick().then(() => {
       tabbar?.querySelector<HTMLElement>(`[data-tab-id="${selectedId}"]`)
@@ -55,10 +57,7 @@
   }
 
   function titleFor(tab: Tab): string {
-    if (tab.kind === "session") {
-      return sessionDisplayLabel(displayLabels, tab.sessionId);
-    }
-    return "Workspace";
+    return sessionDisplayLabel(displayLabels, tab.kind === "session" ? tab.sessionId : tab.sessionIds[0]);
   }
 
   function memberLabelsFor(tab: Tab): string[] {
@@ -66,7 +65,7 @@
   }
 
   function accessibleTitleFor(tab: Tab): string {
-    const title = tab.kind === "session" ? titleFor(tab) : `${titleFor(tab)}: ${memberLabelsFor(tab).join(" · ")}`;
+    const title = tab.kind === "session" ? titleFor(tab) : `Workspace: ${memberLabelsFor(tab).join(" · ")}`;
     const ids = tab.kind === "session" ? [tab.sessionId] : tab.sessionIds;
     return ids.some(isRecording) ? `${title} — Recording` : title;
   }
@@ -199,7 +198,7 @@
 
 <svelte:window onblur={clearDrag} onkeydown={(event) => event.key === "Escape" && clearDrag()} />
 
-<div bind:this={tabbar} class="tabbar" role="tablist">
+<div bind:this={tabbar} bind:clientWidth={tabbarWidth} class="tabbar" role="tablist">
   {#each tabs as tab (tab.id)}
     {@const status = statusFor(tab)}
     {@const menu = tab.kind === "session" ? sessionMenu(tab.sessionId) : null}
@@ -242,7 +241,7 @@
         {@render recordingIndicator(tab.sessionId)}
       {/if}
       {#if tab.kind === "workspace"}
-        <span class="count" aria-label={`${tab.sessionIds.length} sessions`}>{tab.sessionIds.length}</span>
+        <span class="count" aria-label={`${tab.sessionIds.length} sessions`}>+{tab.sessionIds.length - 1}</span>
       {/if}
       {#if tab.kind === "session" && sessionFor(tab.sessionId)?.connection?.id === "" && tab.id === activeId}
         <button
@@ -321,7 +320,7 @@
     min-width: 180px;
   }
   .tab.workspace {
-    min-width: 150px;
+    min-width: 180px;
   }
   .tab.active {
     background: var(--terminal-background);

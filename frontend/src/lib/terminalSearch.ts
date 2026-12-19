@@ -294,10 +294,8 @@ export class TerminalSearchSession {
         regex: true,
         incremental,
         decorations: {
-          matchBackground: "#665521",
           matchBorder: "#d4b44b",
           matchOverviewRuler: "#d4b44b",
-          activeMatchBackground: "#886526",
           activeMatchBorder: "#ffdf80",
           activeMatchColorOverviewRuler: "#ffdf80",
         },
