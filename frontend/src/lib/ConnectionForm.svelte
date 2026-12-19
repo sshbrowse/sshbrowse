@@ -44,8 +44,8 @@
   // Edits happen on a copy so Cancel leaves the original untouched. The form is
   // mounted fresh per connection, so only the initial value matters; untrack
   // tells Svelte that is intended.
-  const initial = untrack(() => structuredClone($state.snapshot(connection)));
-  let draft = $state<Connection>(initial);
+  const initial = untrack(() => $state.snapshot(connection));
+  let draft = $state<Connection>(structuredClone(initial));
   // Port is edited as text so an unset port shows as empty, not 0.
   let portText = $state(initial.port > 0 ? String(initial.port) : "");
   const tunnels = [
@@ -53,13 +53,16 @@
     { field: "remoteForwards", label: "Remote", flag: "-R", example: "9090:localhost:90" },
     { field: "dynamicForwards", label: "Dynamic", flag: "-D", example: "1080" },
   ] as const;
-  let forwards = $state({
+  const initialForwards = {
     localForwards: (initial.localForwards ?? []).join("\n"),
     remoteForwards: (initial.remoteForwards ?? []).join("\n"),
     dynamicForwards: (initial.dynamicForwards ?? []).join("\n"),
-  });
+  };
+  let forwards = $state({ ...initialForwards });
   let tunnel = $state.raw(tunnels.find(({ field }) => initial[field]?.length) ?? tunnels[0]);
-  let method = $state<JumpMethod>(initial.jumpConnectionId ? "Saved host" : initial.jumpHost ? "ProxyJump" : "SSH config");
+  const initialMethod: JumpMethod = initial.jumpConnectionId ? "Saved host" : initial.jumpHost ? "ProxyJump" : "SSH config";
+  const initialRoute = jumpRoute(initialMethod, initial);
+  let method = $state<JumpMethod>(initialMethod);
   let picking = $state(false);
   let route = $derived(jumpRoute(method, draft));
   let error = $state("");
@@ -83,12 +86,22 @@
   const tabs = ["General", "Jump host", "Forwarding", "Session"] as const;
   type Tab = typeof tabs[number];
   let tab = $state<Tab>("General");
-  let configured = $derived({
+  let changedForwards = $derived(tunnels.filter(({ field }) =>
+    cleanForwardText(forwards[field]) !== cleanForwardText(initialForwards[field])
+  ));
+  let changed = $derived({
     General: false,
-    "Jump host": !!(route.jumpHost || route.jumpConnectionId),
-    Forwarding: draft.x11Forwarding || Object.values(forwards).some((text) => text.trim()),
-    Session: !!draft.identityFile.trim() || draft.agentForwarding || !!draft.logOutput,
+    "Jump host": method !== initialMethod || route.jumpHost !== initialRoute.jumpHost
+      || route.jumpConnectionId !== initialRoute.jumpConnectionId,
+    Forwarding: draft.x11Forwarding !== initial.x11Forwarding || changedForwards.length > 0,
+    Session: draft.identityFile.trim() !== initial.identityFile.trim()
+      || draft.agentForwarding !== initial.agentForwarding || !!draft.logOutput !== !!initial.logOutput,
   });
+
+  // The profile store trims each forwarding spec and drops blank lines.
+  function cleanForwardText(text: string) {
+    return text.split("\n").map((line) => line.trim()).filter(Boolean).join("\n");
+  }
 
   function selectTab(value: Tab) {
     if (value !== tab) picking = false;
@@ -274,9 +287,10 @@
       {#each tabs as label, index}
         <button type="button" role="tab" id={"tab-" + index} aria-selected={tab === label}
           aria-controls={"panel-" + index} tabindex={tab === label ? 0 : -1}
-          aria-label={configured[label] ? label + ", configured" : label}
+          aria-label={changed[label] ? label + ", unsaved changes" : label}
+          title={changed[label] ? "Unsaved changes" : undefined}
           onclick={() => selectTab(label)} onkeydown={navigateTabs}>
-          {label}{#if configured[label]}<span class="dot"></span>{/if}
+          {label}{#if changed[label]}<span class="dot" aria-hidden="true"></span>{/if}
         </button>
       {/each}
     </div>
@@ -329,8 +343,11 @@
     <div role="tabpanel" id="panel-2" aria-labelledby="tab-2" hidden={tab !== "Forwarding"}>
       <div class="segments" role="group" aria-label="Forwarding type">
         {#each tunnels as option}
-          <button type="button" aria-pressed={tunnel.field === option.field} onclick={() => tunnel = option}>
-            {option.label}{#if forwards[option.field].trim()}<span class="dot"></span>{/if}
+          {@const dirty = changedForwards.includes(option)}
+          <button type="button" aria-pressed={tunnel.field === option.field} onclick={() => tunnel = option}
+            aria-label={dirty ? option.label + ", unsaved changes" : option.label}
+            title={dirty ? "Unsaved changes" : undefined}>
+            {option.label}{#if dirty}<span class="dot" aria-hidden="true"></span>{/if}
           </button>
         {/each}
       </div>
