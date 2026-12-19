@@ -139,7 +139,7 @@
     sessionLabel: string;
     connection: Connection | null;
     command: SessionCommand;
-    sftpExecutable: string;
+    sftpExecutable: string | null;
     selected: boolean;
     autofocus: boolean;
     focusRequest: number;

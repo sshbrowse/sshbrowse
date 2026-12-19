@@ -7,7 +7,7 @@
   import Radio from "@lucide/svelte/icons/radio";
   import Ungroup from "@lucide/svelte/icons/ungroup";
   import X from "@lucide/svelte/icons/x";
-  import { Browser, Clipboard, Events, Window as WailsWindow } from "@wailsio/runtime";
+  import { Browser, Clipboard, Events, System, Window as WailsWindow } from "@wailsio/runtime";
   import * as Sessions from "../bindings/sshbrowse/internal/app/sessions";
   import * as Workspaces from "../bindings/sshbrowse/internal/app/workspaces";
   import type { LoggingSettings } from "../bindings/sshbrowse/internal/app/models";
@@ -127,6 +127,7 @@
   import {
     loadBroadcastMode,
     loadPreferences,
+    loadSFTPOverride,
     normalizeTerminalScrollback,
     normalizeTerminalPasteDelay,
     terminalScrollbackDefault,
@@ -274,6 +275,8 @@
   let terminalPasteDelayMs = $state(0);
   let terminalSendLinesEnabled = $state(false);
   let sftpExecutable = $state("");
+  let sftpOverrideEnabled = $state(false);
+  let sftpHomebrewHint = $state("");
   const sftpExecutableRequests = createRequestGeneration();
   let interfaceScale = $state(interfaceScaleDefault);
   // Menus can take focus before invoking zoom, so remember the last content area.
@@ -956,6 +959,11 @@
   function setTerminalSendLinesEnabled(enabled: boolean) {
     terminalSendLinesEnabled = enabled;
     persistPreference(preferenceKeys.terminalSendLinesEnabled, String(enabled));
+  }
+
+  function setSFTPOverrideEnabled(enabled: boolean) {
+    localStorage.setItem(preferenceKeys.sftpOverrideEnabled, String(enabled));
+    sftpOverrideEnabled = enabled;
   }
 
   async function setSFTPExecutable(executable: string) {
@@ -1830,10 +1838,18 @@
     reloadPreferences();
     if (macWindowChrome) {
       try {
-        sftpExecutable = localStorage.getItem(preferenceKeys.sftpExecutable) ?? "";
+        const override = loadSFTPOverride(localStorage);
+        sftpExecutable = override.executable;
+        sftpOverrideEnabled = override.enabled;
       } catch {
         // Restricted storage leaves the system client selected.
       }
+      void System.Environment().then(({ Arch }) => {
+        if (Arch === "arm64") sftpHomebrewHint = "/opt/homebrew/opt/openssh/bin/sftp";
+        if (Arch === "amd64") sftpHomebrewHint = "/usr/local/opt/openssh/bin/sftp";
+      }).catch(() => {
+        // Manual entry still works without a hint.
+      });
     }
     const offClosing = Events.On("application:closing", () => { closing = true; });
 
@@ -2362,7 +2378,7 @@
               sessionLabel={sessionDisplayLabel(displayLabels, session.id)}
               connection={session.connection}
               command={session.command}
-              {sftpExecutable}
+              sftpExecutable={sftpOverrideEnabled && sftpExecutable ? sftpExecutable : null}
               {selected}
               autofocus={session.autofocus}
               focusRequest={terminalFocusRequest}
@@ -2443,6 +2459,9 @@
       {sidebarCompact}
       {terminalSendLinesEnabled}
       sftpExecutable={macWindowChrome ? sftpExecutable : null}
+      {sftpOverrideEnabled}
+      {sftpHomebrewHint}
+      onsftpoverridechange={setSFTPOverrideEnabled}
       onsftpexecutablechange={setSFTPExecutable}
       {updateInfo}
       {updateStatus}

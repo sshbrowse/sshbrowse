@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"sshbrowse/internal/profile"
@@ -36,26 +37,31 @@ func TestSFTPLocalDirectory(t *testing.T) {
 func TestSFTPExecutable(t *testing.T) {
 	sessions := NewSessions(nil, nil)
 	connection := profile.Connection{User: "test", Host: "transfer.invalid", Port: 2222}
+	defaultArgs, err := sessions.sftpArgv(connection, nil)
+	if requireErr := sshcmd.RequireSFTPClient(); requireErr != nil {
+		if err == nil || err.Error() != requireErr.Error() {
+			t.Fatalf("default client error = %v, want %v", err, requireErr)
+		}
+	} else if want := sshcmd.SFTPArgv(connection); err != nil || !slices.Equal(defaultArgs, want) {
+		t.Fatalf("default command = %q, error = %v, want %q", defaultArgs, err, want)
+	}
+
 	if runtime.GOOS != "darwin" {
-		if err := sessions.ValidateSFTPExecutable("/custom/sftp"); err == nil {
-			t.Fatal("custom executable accepted outside macOS")
+		path := "/custom/sftp"
+		if _, err := sessions.sftpArgv(connection, &path); err == nil || !strings.Contains(err.Error(), "only supported on macOS") {
+			t.Fatalf("custom executable outside macOS: %v", err)
 		}
 		return
 	}
-
-	defaultArgs, err := sessions.sftpArgv(connection, "")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if want := sshcmd.SFTPArgv(connection); !slices.Equal(defaultArgs, want) {
-		t.Fatalf("default command = %q, want %q", defaultArgs, want)
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "custom sftp")
 	if err := os.Symlink(sshcmd.SFTPPath, path); err != nil {
 		t.Fatal(err)
 	}
-	customArgs, err := sessions.sftpArgv(connection, path)
+	customArgs, err := sessions.sftpArgv(connection, &path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,9 +70,49 @@ func TestSFTPExecutable(t *testing.T) {
 		t.Fatalf("custom command = %q, want %q", customArgs, want)
 	}
 
-	for _, invalid := range []string{"sftp", dir, filepath.Join(dir, "missing")} {
-		if _, err := sessions.sftpArgv(connection, invalid); err == nil {
-			t.Errorf("accepted invalid SFTP executable %q", invalid)
+	path = ""
+	if _, err := sessions.sftpArgv(connection, &path); err == nil || !strings.Contains(err.Error(), "no path is set") {
+		t.Fatalf("enabled override without path: %v", err)
+	}
+}
+
+func TestValidateSFTPExecutablePath(t *testing.T) {
+	dir := t.TempDir()
+	nonExecutable := filepath.Join(dir, "plain file")
+	if err := os.WriteFile(nonExecutable, []byte("not executable"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		path string
+		want string
+	}{
+		{"", "no path is set"},
+		{"   ", "no path is set"},
+		{"sftp", "absolute path"},
+		{"~/bin/sftp", "absolute path"},
+		{dir, "regular file"},
+		{filepath.Join(dir, "missing"), "cannot access"},
+		{nonExecutable, "cannot execute"},
+	} {
+		if err := validateSFTPExecutablePath(test.path); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("validate %q = %v, want %q", test.path, err, test.want)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		prefix := filepath.Join(dir, "custom brew", "opt", "openssh", "bin")
+		if err := os.MkdirAll(prefix, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		executable := filepath.Join(dir, "real sftp")
+		if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(prefix, "sftp")
+		if err := os.Symlink(executable, path); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateSFTPExecutablePath(path); err != nil {
+			t.Fatalf("custom prefix executable symlink: %v", err)
 		}
 	}
 }

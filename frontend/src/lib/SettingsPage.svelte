@@ -34,6 +34,9 @@
     sidebarCompact,
     terminalSendLinesEnabled,
     sftpExecutable,
+    sftpOverrideEnabled,
+    sftpHomebrewHint,
+    onsftpoverridechange,
     onsftpexecutablechange,
     updateInfo,
     updateStatus,
@@ -90,6 +93,9 @@
     sidebarCompact: boolean;
     terminalSendLinesEnabled: boolean;
     sftpExecutable: string | null;
+    sftpOverrideEnabled: boolean;
+    sftpHomebrewHint: string;
+    onsftpoverridechange: (enabled: boolean) => void;
     onsftpexecutablechange: (executable: string) => Promise<void>;
     updateInfo: UpdateInfo | null;
     updateStatus: string;
@@ -164,6 +170,8 @@
   let sftpExecutableDraft = $state("");
   let sftpExecutableBusy = $state(false);
   let sftpExecutableError = $state("");
+  const canApplySFTP = $derived(sftpOverrideEnabled && !sftpExecutableBusy
+    && sftpExecutableDraft.trim() !== "" && sftpExecutableDraft !== sftpExecutable);
 
   $effect(() => {
     scrollbackDraft = terminalScrollbackLines;
@@ -189,10 +197,19 @@
     pageContent.scrollTop = 0;
   }
 
+  function toggleSFTPOverride() {
+    sftpExecutableError = "";
+    try {
+      onsftpoverridechange(!sftpOverrideEnabled);
+    } catch (error) {
+      sftpExecutableError = errorMessage(error);
+    }
+  }
+
   async function applySFTPExecutable(event: SubmitEvent) {
     event.preventDefault();
-    const executable = sftpExecutableDraft.trim();
-    if (sftpExecutableBusy || executable === sftpExecutable) return;
+    const executable = sftpExecutableDraft;
+    if (!canApplySFTP) return;
     sftpExecutableBusy = true;
     sftpExecutableError = "";
     try {
@@ -457,24 +474,46 @@
               <div class="setting-group">
                 <div class="setting-row">
                   <div>
-                    <label for="sftp-executable"><strong>OpenSSH executable</strong></label>
-                    <span id="sftp-executable-description">Leave blank to use Apple's client.</span>
+                    <strong>Use a custom SFTP executable</strong>
+                    <span id="sftp-override-description">{sftpOverrideEnabled && !sftpExecutable
+                      ? "Apple’s client stays active until you apply a path."
+                      : "Off uses Apple’s client and keeps your path."}</span>
                   </div>
-                  <form class="path-control" onsubmit={applySFTPExecutable}>
-                    <input
-                      id="sftp-executable"
-                      type="text"
-                      placeholder="/usr/bin/sftp"
-                      spellcheck="false"
-                      aria-describedby="sftp-executable-description"
-                      aria-invalid={Boolean(sftpExecutableError)}
-                      disabled={sftpExecutableBusy}
-                      bind:value={sftpExecutableDraft}
-                      oninput={() => { sftpExecutableError = ""; }}
-                    />
-                    <button class="update-button" type="submit" disabled={sftpExecutableBusy || sftpExecutableDraft.trim() === sftpExecutable}>Apply</button>
-                  </form>
+                  <button class="switch" type="button" role="switch" aria-label="Use a custom SFTP executable" aria-describedby="sftp-override-description" aria-checked={sftpOverrideEnabled} disabled={sftpExecutableBusy} onclick={toggleSFTPOverride}><span></span></button>
                 </div>
+                {#if sftpOverrideEnabled}
+                  <div class="sftp-settings">
+                    <label for="sftp-executable">Full executable path</label>
+                    <form class="path-control" onsubmit={applySFTPExecutable}>
+                      <input
+                        id="sftp-executable"
+                        type="text"
+                        spellcheck="false"
+                        aria-invalid={Boolean(sftpExecutableError)}
+                        disabled={sftpExecutableBusy}
+                        bind:value={sftpExecutableDraft}
+                        oninput={() => { sftpExecutableError = ""; }}
+                      />
+                      <button class="update-button" type="submit" disabled={!canApplySFTP}>Apply</button>
+                    </form>
+                    {#if sftpHomebrewHint}
+                      <div class="sftp-hint">
+                        Usual Homebrew OpenSSH path
+                        <div>
+                          <code>{sftpHomebrewHint}</code>
+                          <button
+                            type="button"
+                            disabled={sftpExecutableBusy || sftpExecutableDraft === sftpHomebrewHint}
+                            onclick={() => {
+                              sftpExecutableDraft = sftpHomebrewHint;
+                              sftpExecutableError = "";
+                            }}
+                          >Use path</button>
+                        </div>
+                      </div>
+                    {/if}
+                  </div>
+                {/if}
               </div>
               {#if sftpExecutableError}
                 <p class="setting-status error" role="alert">{sftpExecutableError}</p>
@@ -667,6 +706,14 @@
   }
   .path-control { display: flex; flex: 1 1 340px; align-items: center; gap: 8px; min-width: 0; }
   .path-control input { flex: 1; min-width: 0; min-height: 38px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--input-surface); color: var(--text-primary); font: var(--ui-font-small) ui-monospace, "SF Mono", Menlo, monospace; }
+  .sftp-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px 18px; border-top: 1px solid var(--border-subtle); }
+  .sftp-hint { color: var(--text-secondary); font-size: var(--ui-font-small); }
+  .sftp-hint div { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
+  .sftp-hint code { color: var(--text-primary); overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+  .sftp-hint button { padding: 4px 2px; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .sftp-hint button:hover:not(:disabled) { color: var(--accent-hover); }
+  .sftp-hint button:disabled { opacity: .5; text-decoration: none; }
+  .path-control input:disabled { color: var(--text-secondary); opacity: 1; }
   .path-control input[readonly] { color: var(--text-secondary); }
   .setting-status { margin: 12px 0 0; color: var(--text-secondary); font-size: var(--ui-font-small); overflow-wrap: anywhere; }
   .setting-status.error { color: var(--status-error); }

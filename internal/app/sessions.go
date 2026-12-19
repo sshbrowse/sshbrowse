@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -99,8 +100,8 @@ func (s *Sessions) Open(id int, connection profile.Connection, cols, rows int) e
 	return s.start(id, session.Options{Argv: argv, Cols: cols, Rows: rows}, connection.Host, "ssh", connection.LogOutput)
 }
 
-// OpenSFTP starts sftp for a connection in the same PTY setup as Open.
-func (s *Sessions) OpenSFTP(id int, connection profile.Connection, cols, rows int, executable string) error {
+// OpenSFTP starts sftp for a connection. A nil executable selects the system client.
+func (s *Sessions) OpenSFTP(id int, connection profile.Connection, cols, rows int, executable *string) error {
 	if connection.Host == "" {
 		return fmt.Errorf("connection has no host")
 	}
@@ -117,11 +118,15 @@ func (s *Sessions) OpenSFTP(id int, connection profile.Connection, cols, rows in
 
 // ValidateSFTPExecutable checks a local setting without starting the client.
 func (s *Sessions) ValidateSFTPExecutable(executable string) error {
-	if executable == "" {
-		return nil
-	}
 	if runtime.GOOS != "darwin" {
 		return fmt.Errorf("a custom SFTP executable is only supported on macOS")
+	}
+	return validateSFTPExecutablePath(executable)
+}
+
+func validateSFTPExecutablePath(executable string) error {
+	if strings.TrimSpace(executable) == "" {
+		return fmt.Errorf("no path is set for the SFTP executable")
 	}
 	if !filepath.IsAbs(executable) {
 		return fmt.Errorf("enter the absolute path to the OpenSSH sftp executable")
@@ -139,21 +144,21 @@ func (s *Sessions) ValidateSFTPExecutable(executable string) error {
 	return nil
 }
 
-func (s *Sessions) sftpArgv(connection profile.Connection, executable string) ([]string, error) {
-	if executable == "" {
+func (s *Sessions) sftpArgv(connection profile.Connection, executable *string) ([]string, error) {
+	if executable == nil {
 		if err := sshcmd.RequireSFTPClient(); err != nil {
 			return nil, err
 		}
-	} else if err := s.ValidateSFTPExecutable(executable); err != nil {
+	} else if err := s.ValidateSFTPExecutable(*executable); err != nil {
 		return nil, err
 	}
 	argv, err := s.connectionArgv(connection, true)
 	if err != nil {
 		return nil, err
 	}
-	if executable != "" {
+	if executable != nil {
 		// Keep Apple OpenSSH in charge of authentication and ssh_config.
-		argv = append([]string{executable, "-S", sshcmd.SSHPath}, argv[1:]...)
+		argv = append([]string{*executable, "-S", sshcmd.SSHPath}, argv[1:]...)
 	}
 	return argv, nil
 }
