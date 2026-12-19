@@ -46,16 +46,22 @@ export async function sendPacedPaste(
 export async function writePasteWithTimeout(
   pending: Promise<unknown>,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
   try {
     await Promise.race([
       pending,
-      new Promise<never>((_, reject) => {
+      new Promise<void>((resolve, reject) => {
+        onAbort = resolve;
+        signal?.addEventListener("abort", onAbort, { once: true });
         timer = setTimeout(() => reject(new Error("Terminal write timed out. Close the terminal if it stays unresponsive.")), timeoutMs);
       }),
     ]);
   } finally {
     clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
   }
 }

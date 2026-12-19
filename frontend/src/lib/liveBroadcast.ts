@@ -259,10 +259,22 @@ export function createLiveBroadcastWriter(
       return enqueueInput(input, processInstanceId);
     },
     writePasteLine(input, signal, onWrite) {
-      return new Promise((complete) => {
-        if (signal.aborted || !enqueueInput(input, undefined, { signal, onWrite, complete })) {
+      return new Promise((resolve) => {
+        const paste: PasteLine = { signal, onWrite, complete };
+        function complete(written: boolean) {
+          signal.removeEventListener("abort", cancelQueuedLine);
+          resolve(written);
+        }
+        function cancelQueuedLine() {
+          const index = queue.findIndex((entry) => entry.paste === paste);
+          // Once dequeued, writeChunk owns delivery and progress for this line.
+          if (index < 0) return;
+          queuedBytes -= queue[index].bytes;
+          queue.splice(index, 1);
           complete(false);
         }
+        signal.addEventListener("abort", cancelQueuedLine, { once: true });
+        if (signal.aborted || !enqueueInput(input, undefined, paste)) complete(false);
       });
     },
     stop,
