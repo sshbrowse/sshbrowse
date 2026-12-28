@@ -343,7 +343,7 @@
     <div role="tabpanel" id="panel-2" aria-labelledby="tab-2" hidden={tab !== "Forwarding"}>
       <div class="segments" role="group" aria-label="Forwarding type">
         {#each tunnels as option}
-          {@const dirty = changedForwards.includes(option)}
+          {const dirty = $derived(changedForwards.includes(option))}
           <button type="button" aria-pressed={tunnel.field === option.field} onclick={() => tunnel = option}
             aria-label={dirty ? option.label + ", unsaved changes" : option.label}
             title={dirty ? "Unsaved changes" : undefined}>

@@ -1169,8 +1169,7 @@
 
 <div
   id={dropTargetId}
-  class="pane"
-  class:banners-top={bannersAtTop}
+  class={["pane", { "banners-top": bannersAtTop }]}
   data-terminal-session-id={sessionId}
   data-file-drop-target={status === "live" && shortcutsEnabled ? "" : undefined}
   onfocusin={onfocus}
@@ -1193,7 +1192,7 @@
       oncontextmenucapture={handleTerminalContextMenu}
     ></div>
     {#if searchOpen}
-      <form class="terminal-search" class:bottom={searchAtBottom} role="search" aria-label="Search terminal output" onsubmit={(event) => event.preventDefault()}>
+      <form class={["terminal-search", { bottom: searchAtBottom }]} role="search" aria-label="Search terminal output" onsubmit={(event) => event.preventDefault()}>
         <input
           bind:this={searchInput}
           bind:value={searchQuery}
@@ -1208,7 +1207,7 @@
           onblur={() => search?.clearActiveDecoration()}
         />
         <span class="search-results" role="status" aria-live="polite" title={searchError || searchResultLabel}>{searchError || searchResultLabel}</span>
-        <button type="button" class:active={searchCaseSensitive} aria-label="Match case" aria-pressed={searchCaseSensitive} title="Match case" onkeydown={handleSearchKeydown} onclick={() => { searchCaseSensitive = !searchCaseSensitive; updateSearch(); }}>Aa</button>
+        <button type="button" class={{ active: searchCaseSensitive }} aria-label="Match case" aria-pressed={searchCaseSensitive} title="Match case" onkeydown={handleSearchKeydown} onclick={() => { searchCaseSensitive = !searchCaseSensitive; updateSearch(); }}>Aa</button>
         <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!searchQuery || searchResult.resultCount === 0} onkeydown={handleSearchKeydown} onclick={() => navigateSearch("previous")}><ChevronUp size={15} /></button>
         <button type="button" aria-label="Next match" title="Next match (Enter)" disabled={!searchQuery || searchResult.resultCount === 0} onkeydown={handleSearchKeydown} onclick={() => navigateSearch("next")}><ChevronDown size={15} /></button>
         <button type="button" aria-label="Close search" title="Close search (Escape)" onkeydown={handleSearchKeydown} onclick={closeSearch}><X size={15} /></button>

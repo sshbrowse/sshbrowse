@@ -2046,15 +2046,16 @@
 </script>
 
 {#snippet sessionLoggingControl(sessionId: number)}
-  {@const control = sessions.find((session) => session.id === sessionId)?.loggingControl}
+  {const control = $derived(sessions.find((session) => session.id === sessionId)?.loggingControl)}
   {#if control}{@render control.indicator()}{/if}
 {/snippet}
 
 <div
-  class="app"
-  class:mac-window-chrome={macWindowChrome}
-  class:linux-window-chrome={linuxWindowChrome}
-  class:desktop-menu={desktopMenu}
+  class={["app", {
+    "mac-window-chrome": macWindowChrome,
+    "linux-window-chrome": linuxWindowChrome,
+    "desktop-menu": desktopMenu,
+  }]}
   style={`--interface-scale: ${interfaceScale};`}
   onfocusin={handleAppFocusIn}
 >
@@ -2132,8 +2133,7 @@
       <div class="linux-session-toolbar">
         <button
           bind:this={sidebarToggleButton}
-          class="sidebar-toggle"
-          class:active={sidebarVisible}
+          class={["sidebar-toggle", { active: sidebarVisible }]}
           aria-label={sidebarVisible ? "Hide sidebar" : "Show sidebar"}
           aria-controls="saved-connections"
           aria-expanded={sidebarVisible}
@@ -2160,8 +2160,7 @@
           />
         </div>
         <button
-          class="linux-toolbar-action"
-          class:active={tilingMode}
+          class={["linux-toolbar-action", { active: tilingMode }]}
           aria-pressed={tilingMode}
           aria-label="Tiling mode"
           title="Tile sessions opened from the sidebar"
@@ -2172,8 +2171,7 @@
           <span>Tiling</span>
         </button>
         <button
-          class="linux-toolbar-action"
-          class:active={broadcastBarOpen || liveBroadcast !== null}
+          class={["linux-toolbar-action", { active: broadcastBarOpen || liveBroadcast !== null }]}
           aria-expanded={broadcastBarOpen}
           aria-controls="broadcast-command-bar"
           aria-label="Broadcast"
@@ -2186,11 +2184,10 @@
         </button>
       </div>
     {:else}
-      <div class="toolbar" class:inset={!sidebarVisible}>
+      <div class={["toolbar", { inset: !sidebarVisible }]}>
       <button
         bind:this={sidebarToggleButton}
-        class="sidebar-toggle"
-        class:active={sidebarVisible}
+        class={["sidebar-toggle", { active: sidebarVisible }]}
         aria-label={sidebarVisible ? "Hide sidebar" : "Show sidebar"}
         aria-controls="saved-connections"
         aria-expanded={sidebarVisible}
@@ -2215,8 +2212,7 @@
         ondrop={tileTab}
       />
       <button
-        class="toolbar-action"
-        class:active={tilingMode}
+        class={["toolbar-action", { active: tilingMode }]}
         aria-pressed={tilingMode}
         aria-label="Tiling mode"
         title="Tile sessions opened from the sidebar"
@@ -2228,8 +2224,7 @@
         <span class="toolbar-check" aria-hidden="true"><Check size={14} /></span>
       </button>
       <button
-        class="toolbar-action"
-        class:active={broadcastBarOpen || liveBroadcast !== null}
+        class={["toolbar-action", { active: broadcastBarOpen || liveBroadcast !== null }]}
         aria-expanded={broadcastBarOpen}
         aria-controls="broadcast-command-bar"
         aria-label="Broadcast"
@@ -2284,29 +2279,29 @@
       />
     {/if}
     <div
-      class="panes"
-      class:workspace={activeWorkspace !== null}
+      class={["panes", { workspace: activeWorkspace !== null }]}
       style={activeTileGrid ? `--tile-columns: ${activeTileGrid.columns}; --tile-rows: ${activeTileGrid.rows};` : undefined}
     >
       {#each sessions as session (session.id)}
-        {@const visible = activeTab !== null && sessionIds(activeTab).includes(session.id)}
-        {@const tiled = activeWorkspace?.sessionIds.includes(session.id) ?? false}
-        {@const tileIndex = activeWorkspace?.sessionIds.indexOf(session.id) ?? -1}
-        {@const placement = tiled ? activeTileGrid?.placements[tileIndex] ?? null : null}
-        {@const selected = activeTab?.kind === "session"
+        {const visible = $derived(activeTab !== null && sessionIds(activeTab).includes(session.id))}
+        {const tiled = $derived(activeWorkspace?.sessionIds.includes(session.id) ?? false)}
+        {const tileIndex = $derived(activeWorkspace?.sessionIds.indexOf(session.id) ?? -1)}
+        {const placement = $derived(tiled ? activeTileGrid?.placements[tileIndex] ?? null : null)}
+        {const selected = $derived(activeTab?.kind === "session"
           ? activeTab.sessionId === session.id
-          : activeWorkspace?.selectedSessionId === session.id}
+          : activeWorkspace?.selectedSessionId === session.id)}
         <div
-          class="session-frame"
-          class:visible
-          class:tiled
-          class:selected={tiled && selected}
+          class={["session-frame", {
+            visible,
+            tiled,
+            selected: tiled && selected,
+          }]}
           style:order={tiled ? activeWorkspace?.sessionIds.indexOf(session.id) : 0}
           style:grid-column={placement ? `${placement.column} / span ${placement.columnSpan}` : undefined}
           style:grid-row={placement?.row}
         >
           {#if tiled}
-            {@const menu = sessionMenu(session.id, true)}
+            {const menu = $derived(sessionMenu(session.id, true))}
             <div
               class="tile-header"
               role="group"
@@ -2324,16 +2319,12 @@
                 onclick={() => selectSession(session.id)}
               >
                 <span
-                  class="tile-status"
-                  class:connecting={session.status === "connecting"}
-                  class:closed={session.status === "closed"}
+                  class={["tile-status", { connecting: session.status === "connecting", closed: session.status === "closed" }]}
                   aria-hidden="true"
                 ></span>
                 <span class="tile-name">{sessionDisplayLabel(displayLabels, session.id)}</span>
                 <span
-                  class="tile-state"
-                  class:connecting={session.status === "connecting"}
-                  class:closed={session.status === "closed"}
+                  class={["tile-state", { connecting: session.status === "connecting", closed: session.status === "closed" }]}
                 >{sessionStatusLabel(session.status)}</span>
               </button>
               {@render sessionLoggingControl(session.id)}
@@ -2374,7 +2365,7 @@
                 : "This connection was not saved. Save connections before saving a workspace, or close this pane."}</span>
             </div>
           {:else if terminalPaneComponent}
-            {@const TerminalPane = terminalPaneComponent}
+            {const TerminalPane = $derived(terminalPaneComponent)}
             <TerminalPane
               sessionId={session.id}
               sessionLabel={sessionDisplayLabel(displayLabels, session.id)}
@@ -2429,7 +2420,7 @@
         </div>
       {/each}
       {#if sessions.length === 0}
-        {@const firstRun = connections.loaded && connections.list.length === 0}
+        {const firstRun = $derived(connections.loaded && connections.list.length === 0)}
         <div class="empty" role="region" aria-labelledby="empty-session-title">
           <h1 id="empty-session-title">{firstRun ? "Get started" : "Open a session"}</h1>
           <p>{firstRun ? "Save a connection or open a session without saving it." : "Choose a saved connection or enter a host."}</p>
@@ -2437,7 +2428,7 @@
             {#if firstRun}
               <button class="empty-action primary" onclick={() => newConnection()}>New connection</button>
             {/if}
-            <button class="empty-action" class:primary={!firstRun} onclick={(event) => openNewTabPicker(event.currentTarget)}>Open session</button>
+            <button class={["empty-action", { primary: !firstRun }]} onclick={(event) => openNewTabPicker(event.currentTarget)}>Open session</button>
             <button class="empty-action" onclick={newLocalTerminal}>Local terminal</button>
           </div>
         </div>

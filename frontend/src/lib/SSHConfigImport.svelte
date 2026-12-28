@@ -147,7 +147,7 @@
 
         <div class="candidates" aria-label="SSH config connections">
           {#each scan.candidates as candidate (candidate.alias)}
-            <label class:imported={candidate.alreadyImported}>
+            <label class={{ imported: candidate.alreadyImported }}>
               <input
                 type="checkbox"
                 checked={selected.has(candidate.alias)}

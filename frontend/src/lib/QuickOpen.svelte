@@ -135,7 +135,7 @@
         id={optionId(row)}
         role="option"
         aria-selected={index === selected}
-        class:selected={index === selected}
+        class={{ selected: index === selected }}
         onmousedown={(event) => { if (event.button === 0) pick(row); }}
       >
         {#if row.kind === "connect"}

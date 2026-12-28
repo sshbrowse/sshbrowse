@@ -96,10 +96,10 @@
 </script>
 
 {#snippet highlighted(text: string)}
-  {@const lower = text.toLowerCase()}
-  {@const term = terms.find((part) => lower.includes(part))}
+  {const lower = $derived(text.toLowerCase())}
+  {const term = $derived(terms.find((part) => lower.includes(part)))}
   {#if term}
-    {@const index = lower.indexOf(term)}
+    {const index = $derived(lower.indexOf(term))}
     {text.slice(0, index)}<mark>{text.slice(index, index + term.length)}</mark>{text.slice(index + term.length)}
   {:else}
     {text}
@@ -118,7 +118,7 @@
   <ul id="jump-results" bind:this={list} role="listbox" aria-label="Saved jump hosts">
     {#each matches as item, index (item.id)}
       <!-- svelte-ignore a11y_click_events_have_key_events -- keyboard focus stays in the combobox -->
-      <li id={"jump-" + item.id} role="option" aria-selected={item === selected} class:active={cursor === index}
+      <li id={"jump-" + item.id} role="option" aria-selected={item === selected} class={{ active: cursor === index }}
         onmousedown={(event) => event.preventDefault()} onclick={() => pick(item)}>
         <span class="copy">
           <strong>{@render highlighted(item.name)}{#if item === selected} <Check size={14} />{/if}</strong>

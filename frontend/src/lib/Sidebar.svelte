@@ -711,7 +711,7 @@
 <svelte:window onblur={() => clearDrag()} />
 
 {#snippet connectionRow(connection: Connection, depth: number)}
-  {@const key = rowKey({ kind: "connection", id: connection.id })}
+  {const key = $derived(rowKey({ kind: "connection", id: connection.id }))}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     role="treeitem"
@@ -719,11 +719,12 @@
     aria-level={depth + 1}
     aria-keyshortcuts="Shift+F10"
     aria-selected={selectedIdSet.has(connection.id)}
-    class="item"
-    class:selected={selectedIds.includes(connection.id)}
-    class:dragging={draggingIds.includes(connection.id)}
-    class:drop-before={dropConnection?.id === connection.id && !dropConnection.after}
-    class:drop-after={dropConnection?.id === connection.id && dropConnection.after}
+    class={["item", {
+      selected: selectedIds.includes(connection.id),
+      dragging: draggingIds.includes(connection.id),
+      "drop-before": dropConnection?.id === connection.id && !dropConnection.after,
+      "drop-after": dropConnection?.id === connection.id && dropConnection.after,
+    }]}
     data-connection-id={connection.id}
     data-folder={connection.folder}
     data-tree-row={key}
@@ -794,8 +795,8 @@
 {/snippet}
 
 {#snippet folderRow(folder: FolderNode<Connection>, depth: number)}
-  {@const key = rowKey({ kind: "folder", id: folder.path })}
-  {@const isSelected = currentFolder === folder.path && selectedFolder !== null && selectedIds.length === 0}
+  {const key = $derived(rowKey({ kind: "folder", id: folder.path }))}
+  {const isSelected = $derived(currentFolder === folder.path && selectedFolder !== null && selectedIds.length === 0)}
   <div
     class="folder-block"
     role="treeitem"
@@ -817,10 +818,11 @@
   >
     <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events (keyboard activation is on the treeitem) -->
     <div
-      class="group"
-      class:selected={isSelected}
-      class:dragging={draggingFolder !== null && isWithinFolder(folder.path, draggingFolder)}
-      class:drop-target={dragging && dropFolder === folder.path}
+      class={["group", {
+        selected: isSelected,
+        dragging: draggingFolder !== null && isWithinFolder(folder.path, draggingFolder),
+        "drop-target": dragging && dropFolder === folder.path,
+      }]}
       data-folder={folder.path}
       style:--row-depth={depth}
       style:--custom-contextmenu={folderContextMenuName(connections, folder.path)}
@@ -863,15 +865,13 @@
 {/snippet}
 
 <div
-  class="sidebar-shell"
-  class:is-hidden={!visible}
-  class:is-resizing={resizing}
+  class={["sidebar-shell", { "is-hidden": !visible, "is-resizing": resizing }]}
   inert={!visible || inactive}
   style={`width: ${visible ? effectiveWidth : 0}px`}
 >
 <div class="sidebar-clip">
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<aside bind:this={sidebar} id="saved-connections" class="sidebar" class:compact style:width={`${effectiveWidth}px`} tabindex="-1" aria-label="Saved connections" aria-hidden={!visible || inactive} inert={!visible || inactive} onpointerdown={focusSidebarBackground}>
+<aside bind:this={sidebar} id="saved-connections" class={["sidebar", { compact }]} style:width={`${effectiveWidth}px`} tabindex="-1" aria-label="Saved connections" aria-hidden={!visible || inactive} inert={!visible || inactive} onpointerdown={focusSidebarBackground}>
   <div class="header">
     <span class="header-actions">
       <button type="button" class="icon" aria-label="Workspaces" title="Save or open workspaces" disabled={!workspacesReady} onclick={onworkspaces}>
@@ -891,8 +891,7 @@
        bubbling to Wails' window listener so row menus remain native. -->
   <div
     bind:this={list}
-    class="list"
-    class:root-drop={dragging && dropFolder === ""}
+    class={["list", { "root-drop": dragging && dropFolder === "" }]}
     data-folder=""
     style:--custom-contextmenu="saved-sidebar"
     style:--custom-contextmenu-data=""
