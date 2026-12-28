@@ -241,7 +241,7 @@
           <button
             type="button"
             disabled={backupBusy}
-            class:active={selectedSection === section}
+            class={{ active: selectedSection === section }}
             aria-current={selectedSection === section ? "page" : undefined}
             onclick={() => selectSection(section)}
           >
@@ -297,7 +297,7 @@
                   <p class="update-guidance">{updateInfo.message}</p>
                 {/if}
                 {#if updateStatus}
-                  <p class="update-status" class:error={updateError} role={updateError ? "alert" : "status"}>{updateStatus}</p>
+                  <p class={["update-status", { error: updateError }]} role={updateError ? "alert" : "status"}>{updateStatus}</p>
                 {/if}
                 {#if updateReleaseURL}
                   <p class="update-guidance"><button class="update-button" type="button" disabled={backupBusy} onclick={onreleasenotes}>Release notes ↗</button></p>
@@ -320,8 +320,7 @@
                 {#each themes as theme (theme.name)}
                   <button
                     type="button"
-                    class="theme-card"
-                    class:selected={themeName === theme.name}
+                    class={["theme-card", { selected: themeName === theme.name }]}
                     aria-pressed={themeName === theme.name}
                     onclick={() => onthemechange(theme.name)}
                   >
@@ -389,8 +388,8 @@
                 <div class="setting-row">
                   <div><strong>Terminal colors</strong></div>
                   <div class="segmented" role="group" aria-label="Terminal colors">
-                    <button type="button" aria-pressed={terminalColors === "follow"} class:active={terminalColors === "follow"} onclick={() => onterminalcolorschange("follow")}>Follow interface</button>
-                    <button type="button" aria-pressed={terminalColors === "neutral"} class:active={terminalColors === "neutral"} onclick={() => onterminalcolorschange("neutral")}>Neutral black</button>
+                    <button type="button" aria-pressed={terminalColors === "follow"} class={{ active: terminalColors === "follow" }} onclick={() => onterminalcolorschange("follow")}>Follow interface</button>
+                    <button type="button" aria-pressed={terminalColors === "neutral"} class={{ active: terminalColors === "neutral" }} onclick={() => onterminalcolorschange("neutral")}>Neutral black</button>
                   </div>
                 </div>
               </div>
@@ -407,8 +406,8 @@
                 <div class="setting-row">
                   <div><strong>Interface text</strong></div>
                   <div class="segmented" role="group" aria-label="Interface text size">
-                    <button type="button" aria-pressed={uiSize === "standard"} class:active={uiSize === "standard"} onclick={() => onuisizechange("standard")}>Standard</button>
-                    <button type="button" aria-pressed={uiSize === "large"} class:active={uiSize === "large"} onclick={() => onuisizechange("large")}>Large</button>
+                    <button type="button" aria-pressed={uiSize === "standard"} class={{ active: uiSize === "standard" }} onclick={() => onuisizechange("standard")}>Standard</button>
+                    <button type="button" aria-pressed={uiSize === "large"} class={{ active: uiSize === "large" }} onclick={() => onuisizechange("large")}>Large</button>
                   </div>
                 </div>
                 <div class="setting-row">

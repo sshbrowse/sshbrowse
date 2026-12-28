@@ -200,17 +200,18 @@
 
 <div bind:this={tabbar} bind:clientWidth={tabbarWidth} class="tabbar" role="tablist">
   {#each tabs as tab (tab.id)}
-    {@const status = statusFor(tab)}
-    {@const menu = tab.kind === "session" ? sessionMenu(tab.sessionId) : null}
+    {const status = $derived(statusFor(tab))}
+    {const menu = $derived(tab.kind === "session" ? sessionMenu(tab.sessionId) : null)}
     <div
-      class="tab"
-      class:active={tab.id === activeId}
-      class:live={status === "live"}
-      class:closed={status === "closed"}
-      class:workspace={tab.kind === "workspace"}
-      class:dragging={tab.id === draggingTabId}
-      class:drop-valid={tab.id === dropTargetId && dropState === "valid"}
-      class:drop-full={tab.id === dropTargetId && dropState === "full"}
+      class={["tab", {
+        active: tab.id === activeId,
+        live: status === "live",
+        closed: status === "closed",
+        workspace: tab.kind === "workspace",
+        dragging: tab.id === draggingTabId,
+        "drop-valid": tab.id === dropTargetId && dropState === "valid",
+        "drop-full": tab.id === dropTargetId && dropState === "full",
+      }]}
       role="tab"
       data-tab-id={tab.id}
       style:--custom-contextmenu={menu?.name}
@@ -230,9 +231,7 @@
       onlostpointercapture={clearDrag}
     >
       <span
-        class="status"
-        class:connecting={status === "connecting"}
-        class:closed={status === "closed"}
+        class={["status", { connecting: status === "connecting", closed: status === "closed" }]}
         aria-hidden="true"
       ></span>
       <span class="title">{titleFor(tab)}</span>

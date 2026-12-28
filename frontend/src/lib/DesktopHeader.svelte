@@ -378,7 +378,7 @@
   onpointerdown={handleGlobalPointerdown}
 />
 
-<header bind:this={header} class="desktop-window-header" class:windows-menu-header={!showWindowControls} role="menubar" aria-label="Application menu">
+<header bind:this={header} class={["desktop-window-header", { "windows-menu-header": !showWindowControls }]} role="menubar" aria-label="Application menu">
   <div class="menu-bar" inert={settingsActive}>
     {#each [
       ["app", "SSHBrowse"],
@@ -387,11 +387,10 @@
       ["view", "View"],
       ["window", "Window"],
     ] as [name, label]}
-      {@const menuName = name as MenuName}
+      {const menuName = $derived(name as MenuName)}
       <div class="menu-root" data-menu-root>
         <button
-          class="menu-trigger"
-          class:active={openMenu === menuName}
+          class={["menu-trigger", { active: openMenu === menuName }]}
           type="button"
           role="menuitem"
           aria-haspopup="menu"

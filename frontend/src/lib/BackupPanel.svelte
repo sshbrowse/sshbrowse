@@ -192,7 +192,7 @@
   </div>
 
   {#if status}
-    <p class="status" class:error={statusIsError} role={statusIsError ? "alert" : "status"}>{status}</p>
+    <p class={["status", { error: statusIsError }]} role={statusIsError ? "alert" : "status"}>{status}</p>
   {/if}
   {#if lastResult}
     <div class="result" role="status">
@@ -271,7 +271,7 @@
       {/if}
 
       {#if preview.preferences}
-        <label class="choice preferences" class:disabled-choice={sessionsOpen}>
+        <label class={["choice preferences", { "disabled-choice": sessionsOpen }]}>
           <input type="checkbox" bind:checked={restorePreferences} disabled={busy || sessionsOpen} />
           <span><strong>Restore app preferences</strong><small>Use the appearance, terminal, and workspace settings from this file.</small></span>
         </label>

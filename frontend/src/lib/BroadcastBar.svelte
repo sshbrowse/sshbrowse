@@ -275,8 +275,8 @@
         {#if validationError}
           <span class="error">{validationError}</span>
         {:else if deliveries}
-          {@const sentCount = deliveries.filter((delivery) => delivery.error === null).length}
-          {@const failures = deliveries.filter((delivery) => delivery.error !== null)}
+          {const sentCount = $derived(deliveries.filter((delivery) => delivery.error === null).length)}
+          {const failures = $derived(deliveries.filter((delivery) => delivery.error !== null))}
           <span>{sentCount > 0 ? `Sent to ${sentCount} terminal${sentCount === 1 ? "" : "s"}.` : "No deliveries confirmed."}</span>
           {#each failures as failure (failure.logicalSessionId)}
             <span class="error">{failure.label}: {failure.error}</span>

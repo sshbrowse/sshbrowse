@@ -25,7 +25,7 @@ Install Git, the Go version in `go.mod`, Node.js 26 with npm, and the Wails CLI 
 ```sh
 git clone https://github.com/sshbrowse/sshbrowse.git
 cd sshbrowse
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 wails3 task dev
 ```
 
