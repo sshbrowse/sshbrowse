@@ -148,13 +148,13 @@
   </div>
 
   {#if method === "SSH config"}
-    <p>OpenSSH uses the routing settings in your SSH config.</p>
+    <p>Uses your SSH config for routing.</p>
   {:else if method === "ProxyJump"}
     <label class="field" for="jump">SSH alias or ProxyJump route
       <input id="jump" bind:this={input} class="technical" bind:value={connection.jumpHost} spellcheck="false"
         placeholder="user@gateway:22" aria-describedby={error ? "jump-error" : "jump-hint"} aria-invalid={!!error} {disabled} onkeydown={onrawkeydown} />
     </label>
-    <p id="jump-hint">Use <code>[user@]host[:port]</code>. Separate multiple hosts with commas.</p>
+    <p id="jump-hint"><code>[user@]host[:port]</code>. Separate hosts with commas.</p>
   {:else}
     <div class="route" role="status">
       <div class="hop">

@@ -114,16 +114,13 @@
 <dialog bind:this={dialog} onclose={onclose} oncancel={(event) => { event.preventDefault(); dismiss(); }} aria-labelledby="ssh-import-heading">
   <div class="dialog-content">
     <header>
-      <div>
-        <h2 id="ssh-import-heading">{phase === "prompt" ? "Import your SSH connections?" : "Import from SSH Config"}</h2>
-        {#if phase === "choose"}<p>Choose connections to copy into SSHBrowse.</p>{/if}
-      </div>
+      <h2 id="ssh-import-heading">{phase === "prompt" ? "Import SSH connections?" : "Import from SSH Config"}</h2>
       <button class="close" type="button" aria-label="Close" onclick={dismiss} disabled={working}><X size={16} /></button>
     </header>
 
     {#if phase === "prompt"}
       <div class="prompt body">
-        <p>Found {newCandidates.length} connection{newCandidates.length === 1 ? "" : "s"} in your SSH config. SSHBrowse copies the connections you select.</p>
+        <p>Found {newCandidates.length} connection{newCandidates.length === 1 ? "" : "s"} in your SSH config.</p>
       </div>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <footer>
@@ -134,8 +131,7 @@
     {:else if phase === "choose"}
       <div class="body chooser">
         <p>
-          Imported profiles still use your live OpenSSH config when connecting. Command-capable directives such as
-          <code>ProxyCommand</code> and <code>LocalCommand</code> still apply.
+          Connections use your current SSH config. <code>ProxyCommand</code> and <code>LocalCommand</code> can run commands.
         </p>
         {#if newCandidates.length > 0}
           <div class="selection-actions">
@@ -161,7 +157,7 @@
             </label>
           {/each}
           {#if scan.candidates.length === 0}
-            <p class="empty">No eligible connections were found.</p>
+            <p class="empty">No eligible connections.</p>
           {/if}
         </div>
 
@@ -242,17 +238,12 @@
     padding: 15px 18px;
   }
   h2,
-  header p,
   .body p {
     margin: 0;
   }
   h2 {
     font-size: var(--ui-font-heading);
     letter-spacing: -0.02em;
-  }
-  header p {
-    margin-top: 4px;
-    color: var(--text-muted);
   }
   .body {
     flex: 1 1 auto;

@@ -105,10 +105,7 @@
     if (clickedBackdrop) dismiss();
   }}
 >
-  <div class="heading">
-    <h2 id={headingId}>Open session</h2>
-    <p>Choose a saved connection or type a destination.</p>
-  </div>
+  <h2 id={headingId}>Open session</h2>
   <div class="search">
     <Search class="search-icon" size={16} />
     <!-- svelte-ignore a11y_autofocus -- a modal dialog is the one place autofocus is right -->
@@ -180,19 +177,11 @@
   dialog::backdrop {
     background: var(--overlay-backdrop-soft);
   }
-  .heading {
-    margin: 0 2px 12px;
-  }
   h2 {
-    margin: 0;
+    margin: 0 2px 12px;
     color: var(--text-primary);
     font-size: var(--ui-font-body);
     font-weight: 500;
-  }
-  p {
-    margin: 4px 0 0;
-    color: var(--text-muted);
-    font-size: var(--ui-font-small);
   }
   .search {
     display: flex;

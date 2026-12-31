@@ -12,7 +12,7 @@
 
 <section class="update-notice" aria-label="Update available" aria-live="polite">
   <h2>SSHBrowse {release.version} is available.</h2>
-  <p>{canDownload ? "Would you like to download the update? You can restart when you’re ready." : "Install the updated package using your package manager."}</p>
+  <p>{canDownload ? "Restart when you’re ready to install." : "Update through your package manager."}</p>
   <a class="release-notes" href={release.releaseURL} onclick={(event) => { event.preventDefault(); onreleasenotes(); }}>Release notes ↗</a>
   <div class="actions">
     <button type="button" onclick={onlater}>Later</button>

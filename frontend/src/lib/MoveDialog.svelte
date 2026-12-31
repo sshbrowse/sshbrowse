@@ -66,7 +66,7 @@
       <datalist id="move-folders">
         {#each folders as name}<option value={name}></option>{/each}
       </datalist>
-      <p class="hint">Leave blank for the top level. Use / for nested folders; new names create them.</p>
+      <p class="hint">New names create folders. Use / for subfolders.</p>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
     </div>
     <footer>

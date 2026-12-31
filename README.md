@@ -8,7 +8,7 @@ Currently in beta. Feedback, bug reports, and contributions are welcome.
 
 [Releases](https://github.com/sshbrowse/sshbrowse/releases) · [Report a bug](https://github.com/sshbrowse/sshbrowse/issues/new/choose) · [Contribute](CONTRIBUTING.md)
 
-[![Four SSHBrowse sessions connected to an EVPN network lab in a tiled workspace](assets/network-lab.png)](assets/network-lab.png)
+[![Four SSHBrowse sessions connected to an EVPN network lab in a tiled tab](assets/network-lab.png)](assets/network-lab.png)
 
 ## Your OpenSSH, not ours
 
@@ -25,7 +25,7 @@ It does not proxy SSH traffic or store passwords or private keys.
 - Search terminal output and configure scrollback history
 - [Record terminal output](docs/usage.md#session-logging) to text files
 - Work with tabs or tiled terminals
-- Save and reopen named workspace layouts
+- Save and reopen [tab and tile layouts](docs/usage.md#saved-layouts)
 - Send commands or live input to multiple sessions
 
 ## Platforms

@@ -23,6 +23,7 @@ test("Connect in New Tab preserves existing tabs and follows tiling and capacity
     { tiling: false, selected: 1, existing: 1, sizes: [1], attempts: 1 },
     { tiling: true, selected: 1, existing: 1, sizes: [1], attempts: 1 },
     { tiling: false, selected: 3, existing: 1, sizes: [1, 1, 1], attempts: 3 },
+    { tiling: false, tileRemaining: true, selected: 15, existing: 1, sizes: [12, 3], attempts: 15 },
     { tiling: true, selected: 2, existing: 1, sizes: [2], attempts: 2 },
     { tiling: true, selected: 15, existing: 1, sizes: [12, 3], attempts: 15 },
     { tiling: true, selected: 15, existing: 19, sizes: [12], attempts: 13 },
@@ -45,7 +46,7 @@ test("Connect in New Tab preserves existing tabs and follows tiling and capacity
       if (next.tabs.length > maximumTabs) return false;
       placement = next;
       return true;
-    });
+    }, scenario.tileRemaining);
     const newTabs = placement.tabs.slice(scenario.existing);
     const openedIds = newTabs.flatMap(sessionIds);
     assert.deepEqual(newTabs.map((tab) => sessionIds(tab).length), scenario.sizes, JSON.stringify(scenario));
