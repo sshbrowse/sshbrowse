@@ -33,11 +33,11 @@ export function actionConnections(
 export function openConnectionsInNewTab(
   connections: readonly Connection[],
   open: (connection: Connection, autofocus: boolean, useTiling?: boolean) => boolean,
+  tileRemaining?: boolean,
 ): void {
   for (const [index, connection] of connections.entries()) {
-    // Start outside the active workspace, then follow the global tiling mode.
-    // A rejected first tab must not let later sessions join the existing workspace.
-    if (!open(connection, connections.length === 1, index === 0 ? false : undefined)) {
+    // A rejected first tab must not let later sessions join the existing tab.
+    if (!open(connection, connections.length === 1, index === 0 ? false : tileRemaining)) {
       break;
     }
   }

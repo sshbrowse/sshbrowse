@@ -29,20 +29,15 @@
 <dialog bind:this={dialog} onclose={() => onclose(dialog.returnValue === "confirm")} aria-labelledby="close-heading">
   <form method="dialog">
     <header>
-      <h2 id="close-heading">{workspace ? "Close workspace?" : "Close session?"}</h2>
+      <h2 id="close-heading">{workspace ? `Close this tab and its ${sessionNames.length} sessions?` : `Close “${sessionNames[0]}”?`}</h2>
     </header>
-    <div class="body">
-      {#if workspace}
-        <p>This will close all {sessionNames.length} sessions in this workspace.</p>
-        <ul>
-          {#each sessionNames as name}
-            <li>{name}</li>
-          {/each}
-        </ul>
-      {:else}
-        <p>This will close {sessionNames[0] ?? "this session"}.</p>
-      {/if}
-    </div>
+    {#if workspace}
+      <ul>
+        {#each sessionNames as name}
+          <li>{name}</li>
+        {/each}
+      </ul>
+    {/if}
     <footer>
       <button type="button" onclick={() => dialog.close()}>Cancel</button>
       <!-- Enter confirms the initially focused action. -->
@@ -64,7 +59,7 @@
     color: var(--text-primary);
     font: var(--ui-font-body) var(--font-ui);
     box-shadow: var(--shadow-panel);
-    overflow: hidden;
+    overflow: auto;
   }
   dialog::backdrop {
     background: var(--overlay-backdrop);
@@ -80,19 +75,12 @@
     font-size: var(--ui-font-dialog-title);
     font-weight: 500;
     letter-spacing: -0.02em;
-  }
-  .body {
-    padding: 14px 18px 16px;
-  }
-  p {
-    margin: 0;
-    color: var(--text-secondary);
-    line-height: 1.45;
+    overflow-wrap: anywhere;
   }
   ul {
     max-height: 160px;
-    margin: 10px 0 0;
-    padding: 0 0 0 18px;
+    margin: 0 18px;
+    padding-left: 18px;
     overflow-y: auto;
     color: var(--text-muted);
   }

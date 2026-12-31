@@ -68,45 +68,49 @@
 
 <dialog bind:this={dialog} onclose={onclose} oncancel={(event) => { if (busy) event.preventDefault(); }} aria-labelledby="workspace-heading">
   <header>
-    <h2 id="workspace-heading">Workspaces</h2>
-    <button type="button" class="close" aria-label="Close workspaces" onclick={dismiss} disabled={busy}><X size={16} /></button>
+    <h2 id="workspace-heading">Saved layouts</h2>
+    <button type="button" class="close" aria-label="Close saved layouts" onclick={dismiss} disabled={busy}><X size={16} /></button>
   </header>
   <div class="body">
     {#if action}
       <form onsubmit={(event) => { event.preventDefault(); confirm(); }}>
         {#if action.kind === "open"}
           <h3>Open “{action.workspace.name}”?</h3>
-          <p>This adds {summary?.tabs ?? 0} {summary?.tabs === 1 ? "tab" : "tabs"} and starts {summary?.remote ?? 0} SSH/SFTP {summary?.remote === 1 ? "session" : "sessions"} and {summary?.local ?? 0} local {summary?.local === 1 ? "terminal" : "terminals"}. Existing sessions stay open.</p>
-          {#if summary?.unavailable}<p>{summary.unavailable} panes will be unavailable because their connections are missing or were not saved.</p>{/if}
-          <p>Connections use their current saved settings.</p>
+          {#if summary}
+            <p>
+              {summary.tabs} new {summary.tabs === 1 ? "tab" : "tabs"}
+              {#if summary.remote} · {summary.remote} SSH/SFTP {summary.remote === 1 ? "session" : "sessions"}{/if}
+              {#if summary.local} · {summary.local} local {summary.local === 1 ? "terminal" : "terminals"}{/if}
+            </p>
+            {#if summary.unavailable}<p>{summary.unavailable} {summary.unavailable === 1 ? "pane unavailable" : "panes unavailable"} due to missing or unsaved connections.</p>{/if}
+            <p>Existing sessions stay open.{summary.remote ? " New connections use current saved settings." : ""}</p>
+          {/if}
         {:else if action.kind === "rename"}
           <h3>Rename “{action.workspace.name}”</h3>
           <label for="renamed-workspace">Name</label>
           <input id="renamed-workspace" bind:value={renamedName} required maxlength="100" autocomplete="off" />
         {:else if action.kind === "delete"}
           <h3>Delete “{action.workspace.name}”?</h3>
-          <p>This removes the saved workspace. Its open sessions stay open.</p>
+          <p>Existing sessions stay open.</p>
         {/if}
         <div class="actions">
           <button type="button" disabled={busy} onclick={() => { action = null; error = ""; }}>Back</button>
           <button type="submit" class="primary" disabled={busy}>
-            {action.kind === "open" ? "Open workspace" : action.kind === "rename" ? "Rename" : "Delete workspace"}
+            {action.kind === "open" ? "Open layout" : action.kind === "rename" ? "Rename" : "Delete layout"}
           </button>
         </div>
       </form>
     {:else}
       <form onsubmit={(event) => { event.preventDefault(); run(() => onsave(name)); }}>
-        <h3>Save current workspace</h3>
-        <label for="workspace-name">Name</label>
+        <label for="workspace-name">Layout name</label>
         <!-- svelte-ignore a11y_autofocus -- initial focus belongs inside this modal -->
         <input id="workspace-name" bind:value={name} required maxlength="100" autocomplete="off" autofocus />
-        <p>Save tab order, tiles, active tab, and selected panes.</p>
-        {#if currentSummary.unavailable}<p>{currentSummary.unavailable} panes have no available saved connection. Unsaved host settings are not stored.</p>{/if}
-        <div class="actions"><button type="submit" class="primary" disabled={busy || current.tabs.length === 0}>Save workspace</button></div>
+        <p>{current.tabs.length ? "Reopen all tabs and tiles with fresh sessions." : "Open a tab to save a layout."}</p>
+        {#if currentSummary.unavailable}<p>{currentSummary.unavailable} {currentSummary.unavailable === 1 ? "session won’t start" : "sessions won’t start"} without saved connections.</p>{/if}
+        <div class="actions"><button type="submit" class="primary" disabled={busy || current.tabs.length === 0}>Save layout</button></div>
       </form>
-      <section aria-label="Saved workspaces">
-        <h3>Saved workspaces</h3>
-        {#if workspaces.length === 0}<p>No saved workspaces.</p>{/if}
+      <section aria-label="Saved layouts">
+        {#if workspaces.length === 0}<p>No saved layouts yet.</p>{/if}
         <ul>
           {#each workspaces as workspace (workspace.id)}
             <li>

@@ -20,7 +20,7 @@ func TestPlatformMenus(t *testing.T) {
 		}
 	}
 	for _, kind := range []string{"tab", "tile"} {
-		for _, action := range []string{"start", "stop", "idle"} {
+		for _, action := range []string{"start", "stop", "idle", "inactive"} {
 			name := "session-" + kind + "-" + action
 			contextMenu, ok := app.ContextMenu.Get(name)
 			if !ok {
@@ -29,6 +29,7 @@ func TestPlatformMenus(t *testing.T) {
 			for label, want := range map[string]bool{
 				"Start session log": action == "start",
 				"Stop session log":  action == "stop",
+				"Clone session":     action != "inactive",
 				"Move to own tab":   kind == "tile",
 				"Close":             true,
 			} {

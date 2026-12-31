@@ -129,7 +129,7 @@
           { label: "New Connection…", shortcut: newConnectionShortcut, run: onnewconnection },
           { label: "Import from SSH Config…", run: onimport },
           { separator: true },
-          { label: "Workspaces…", run: onworkspaces },
+          { label: "Saved layouts…", run: onworkspaces },
           { separator: true },
           { label: "Start session log", disabled: !recordingCanStart, run: onstartrecording },
           { label: "Stop session log", disabled: !recordingCanStop, run: onstoprecording },

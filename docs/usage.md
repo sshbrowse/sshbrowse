@@ -17,6 +17,11 @@
 - Enable **View > Toggle Tiling Mode** to open saved connections from the sidebar
   as tiles, up to 12 per tab. To open one in its own tab, right-click it and
   choose **Connect in New Tab**.
+- Right-click a folder and choose **Connect in new tiled tab** to open its
+  connections, including subfolders, in groups of up to 12 per new tab.
+  This works with tiling on or off.
+- Right-click a live tab or tile header and choose **Clone session** to start a
+  fresh SSH, SFTP, or local session in a new tab using the same settings.
 - In **General**, enter a host or paste `user@host:port` to fill the separate fields.
   Leave **Name** blank to use the host as the connection name.
 - Under **Jump host**, choose **Saved host** and search by name, folder, host or
@@ -35,6 +40,13 @@ Enter a path or select **Use path** for Homebrew, then **Apply**.
 This affects new sessions only. Turning it off keeps the path.
 
 For a custom Homebrew prefix, append `/bin/sftp` to the output of `brew --prefix openssh`.
+
+## Saved layouts
+
+Use **Shell > Saved layouts…** to save all open tabs and tiles under a name.
+Opening a layout adds new tabs and starts fresh sessions using the current
+saved connections. Existing tabs stay open. Save any temporary connections
+first or their panes will be unavailable when you reopen the layout.
 
 ## Terminal tools
 

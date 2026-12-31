@@ -61,6 +61,7 @@
     terminalSearchMenuEvent,
     startRecordingMenuEvent,
     stopRecordingMenuEvent,
+    cloneSessionMenuEvent,
     detachSessionMenuEvent,
     closeSessionMenuEvent,
     recordingAvailabilityEvent,
@@ -196,12 +197,21 @@
     return session ? sessionContextMenu(session, tiled) : null;
   }
 
-  function handleSessionMenuAction(menuData: unknown, action: "detach" | "close") {
+  function handleSessionMenuAction(menuData: unknown, action: "clone" | "detach" | "close") {
     if (modalDialogOpen()) return;
     const session = sessionForContextMenu(sessions, menuData);
     if (!session) return;
-    if (action === "detach") detachSession(session.id);
-    else requestClose({ kind: "session", id: session.id });
+    switch (action) {
+      case "clone":
+        if (session.status === "live") openSession(session.connection, session.command, true, false);
+        break;
+      case "detach":
+        detachSession(session.id);
+        break;
+      case "close":
+        requestClose({ kind: "session", id: session.id });
+        break;
+    }
   }
 
   function requestRecording(start: boolean, menuData?: unknown) {
@@ -1063,9 +1073,6 @@
   }
 
   function openSession(connection: Connection | null, command: SessionCommand, autofocus: boolean, useTiling = tilingMode) {
-    if (liveBroadcast !== null) {
-      stopLiveBroadcast("Live broadcast stopped because another session was opened.");
-    }
     if (closeConfirmation !== null) {
       return false;
     }
@@ -1074,6 +1081,9 @@
     if (placement.tabs.length > maximumTabs) {
       operationError = `No more than ${maximumTabs} tabs can be open.`;
       return false;
+    }
+    if (liveBroadcast !== null) {
+      stopLiveBroadcast("Live broadcast stopped because another session was opened.");
     }
     operationError = "";
     // The session keeps its own copy; editing the saved connection later does not change it.
@@ -1862,7 +1872,7 @@
       .then(loadWorkspaces)
       .then(() => openSSHConfigImport(true))
       .catch((error) => {
-        workspaceError = `Could not read workspaces: ${errorMessage(error)}`;
+        workspaceError = `Could not read saved layouts: ${errorMessage(error)}`;
       });
 
     // While a dialog is up, Close Tab dismisses it and other shortcuts wait.
@@ -1878,6 +1888,7 @@
     const offWorkspaces = Events.On("menu:workspaces", () => openWorkspaces());
     const offStartRecording = Events.On(startRecordingMenuEvent, (event: { data?: unknown }) => requestRecording(true, event.data));
     const offStopRecording = Events.On(stopRecordingMenuEvent, (event: { data?: unknown }) => requestRecording(false, event.data));
+    const offCloneSession = Events.On(cloneSessionMenuEvent, (event: { data?: unknown }) => handleSessionMenuAction(event.data, "clone"));
     const offDetachSession = Events.On(detachSessionMenuEvent, (event: { data?: unknown }) => handleSessionMenuAction(event.data, "detach"));
     const offCloseSession = Events.On(closeSessionMenuEvent, (event: { data?: unknown }) => handleSessionMenuAction(event.data, "close"));
     const offCloseTab = Events.On("menu:closeTab", handleMenuCloseTab);
@@ -2017,6 +2028,7 @@
       offCloseTab();
       offStartRecording();
       offStopRecording();
+      offCloneSession();
       offDetachSession();
       offCloseSession();
       offFontIncrease();
@@ -2240,7 +2252,7 @@
     {#if workspaceError}
       <div class="operation-error" role="alert">
         <span>{workspaceError}</span>
-        <button aria-label="Dismiss workspace error" onclick={() => (workspaceError = "")}><X size={16} /></button>
+        <button aria-label="Dismiss saved layout error" onclick={() => (workspaceError = "")}><X size={16} /></button>
       </div>
     {/if}
     {#if operationError}
@@ -2361,8 +2373,8 @@
           {#if session.unavailable}
             <div class="terminal-placeholder" role="status">
               <span>{session.unavailable.connectionId
-                ? "This saved connection is missing. Restore the saved connection, then open the workspace again, or close this pane."
-                : "This connection was not saved. Save connections before saving a workspace, or close this pane."}</span>
+                ? "Missing connection. Restore it and reopen the layout, or close this pane."
+                : "Unsaved connection. Save it before creating a new layout."}</span>
             </div>
           {:else if terminalPaneComponent}
             {const TerminalPane = $derived(terminalPaneComponent)}
@@ -2423,7 +2435,7 @@
         {const firstRun = $derived(connections.loaded && connections.list.length === 0)}
         <div class="empty" role="region" aria-labelledby="empty-session-title">
           <h1 id="empty-session-title">{firstRun ? "Get started" : "Open a session"}</h1>
-          <p>{firstRun ? "Save a connection or open a session without saving it." : "Choose a saved connection or enter a host."}</p>
+          {#if firstRun}<p>Save a connection or connect once.</p>{/if}
           <div class="empty-actions">
             {#if firstRun}
               <button class="empty-action primary" onclick={() => newConnection()}>New connection</button>

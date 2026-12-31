@@ -65,7 +65,7 @@
   }
 
   function accessibleTitleFor(tab: Tab): string {
-    const title = tab.kind === "session" ? titleFor(tab) : `Workspace: ${memberLabelsFor(tab).join(" · ")}`;
+    const title = tab.kind === "session" ? titleFor(tab) : `Tiled tab: ${memberLabelsFor(tab).join(" · ")}`;
     const ids = tab.kind === "session" ? [tab.sessionId] : tab.sessionIds;
     return ids.some(isRecording) ? `${title} — Recording` : title;
   }
@@ -263,7 +263,7 @@
       >
       {#if tab.id === dropTargetId && dropState !== null}
         <span class="drop-feedback">
-          {dropState === "full" ? "Workspace full" : tab.kind === "workspace" ? "Add tile" : "Tile here"}
+          {dropState === "full" ? "Tab full" : tab.kind === "workspace" ? "Add tile" : "Tile here"}
         </span>
       {/if}
     </div>

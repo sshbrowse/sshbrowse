@@ -149,7 +149,7 @@
         await oncomplete(preferencesChanged);
         status = "Import complete.";
       } catch (error) {
-        status = `Import completed, but the workspace could not refresh: ${errorMessage(error)}`;
+        status = `Import completed, but the app could not refresh: ${errorMessage(error)}`;
         statusIsError = true;
       }
     } catch (error) {
@@ -174,20 +174,20 @@
     <div class="backup-row">
       <div class="copy-block">
         <strong>Export backup</strong>
-        <span>Save connections and folders to a file.</span>
+        <span>Connections and folders</span>
         <label class="export-preferences">
           <input type="checkbox" bind:checked={includePreferences} disabled={busy} />
           Include app settings
         </label>
       </div>
-      <button class="action" type="button" disabled={busy} onclick={exportBackup}>Export backup…</button>
+      <button class="action" type="button" disabled={busy} onclick={exportBackup}>Export…</button>
     </div>
     <div class="backup-row">
       <div class="copy-block">
         <strong>Import backup</strong>
         <span>Review connections before restoring.</span>
       </div>
-      <button class="action" type="button" disabled={busy} onclick={chooseImport}>{preview ? "Choose another file…" : "Import backup…"}</button>
+      <button class="action" type="button" disabled={busy} onclick={chooseImport}>{preview ? "Choose another file…" : "Import…"}</button>
     </div>
   </div>
 
@@ -215,11 +215,11 @@
         <legend>How to import</legend>
         <label class="choice">
           <input type="radio" name="import-mode" checked={!replaceConnections} onchange={() => { replaceConnections = false; confirmReplacement = false; }} />
-          <span><strong>Add to saved connections</strong><small>Keep existing connections. Skip unchanged records; keep changed records as separate copies.</small></span>
+          <span><strong>Add to saved connections</strong><small>Keep existing connections. Skip unchanged entries and copy changes separately.</small></span>
         </label>
         <label class="choice">
           <input type="radio" name="import-mode" checked={replaceConnections} onchange={() => { replaceConnections = true; confirmReplacement = false; }} />
-          <span><strong>Replace saved connections</strong><small>Restore the connections and folders in this file.</small></span>
+          <span><strong>Replace saved connections</strong><small>Overwrite all connections and folders.</small></span>
         </label>
       </fieldset>
 
@@ -273,23 +273,23 @@
       {#if preview.preferences}
         <label class={["choice preferences", { "disabled-choice": sessionsOpen }]}>
           <input type="checkbox" bind:checked={restorePreferences} disabled={busy || sessionsOpen} />
-          <span><strong>Restore app preferences</strong><small>Use the appearance, terminal, and workspace settings from this file.</small></span>
+          <span><strong>Restore app preferences</strong><small>Appearance, terminal, and sidebar settings</small></span>
         </label>
       {:else}
-        <p class="muted preferences">This file has no app preferences. Your current settings will be kept.</p>
+        <p class="muted preferences">No preferences to restore.</p>
       {/if}
       {#if replaceConnections}
         <label class="confirm-choice">
           <input type="checkbox" bind:checked={confirmReplacement} disabled={busy} />
-          <span>I understand this will replace my saved connections and folders.</span>
+          <span>Replace all my saved connections and folders.</span>
         </label>
       {/if}
       {#if sessionsOpen}
-        <p class="block-message">Close all tabs to replace connections or restore preferences. You can still add connections.</p>
+        <p class="block-message">Close all tabs to replace connections or restore preferences.</p>
       {/if}
       <div class="preview-actions">
         <button class="action primary" type="button" disabled={!canApply} onclick={applyImport}>{busy ? "Working…" : replaceConnections ? "Restore backup" : "Add connections"}</button>
-        <span class="muted">A recovery backup is saved before importing.</span>
+        <span class="muted">A recovery backup is created first.</span>
       </div>
     </div>
   {/if}

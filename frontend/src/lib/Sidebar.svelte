@@ -666,6 +666,9 @@
       const targets = connectionsInFolder(connections, event.data);
       targets.forEach((connection) => onopen(connection, targets.length === 1));
     });
+    const offFolderOpenTiled = Events.On("menu:folderOpenTiled", (event: { data: string }) => {
+      openConnectionsInNewTab(connectionsInFolder(connections, event.data), onopen, true);
+    });
     const offFolderNewConnection = Events.On("menu:folderNewConnection", (event: { data: string }) => actOnFolder(event.data, onnew));
     const offConnectionNewFolder = Events.On("menu:connectionNewFolder", (event: { data: string }) => {
       createFolderFromContext({ kind: "connection", id: event.data });
@@ -695,6 +698,7 @@
       offMove();
       offConnectionNewFolder();
       offFolderOpen();
+      offFolderOpenTiled();
       offFolderNewConnection();
       offFolderCreate();
       offFolderRename();
@@ -874,7 +878,7 @@
 <aside bind:this={sidebar} id="saved-connections" class={["sidebar", { compact }]} style:width={`${effectiveWidth}px`} tabindex="-1" aria-label="Saved connections" aria-hidden={!visible || inactive} inert={!visible || inactive} onpointerdown={focusSidebarBackground}>
   <div class="header">
     <span class="header-actions">
-      <button type="button" class="icon" aria-label="Workspaces" title="Save or open workspaces" disabled={!workspacesReady} onclick={onworkspaces}>
+      <button type="button" class="icon" aria-label="Saved layouts" title="Saved layouts" disabled={!workspacesReady} onclick={onworkspaces}>
         <Bookmark size={18} />
       </button>
       <button class="icon folder-add" aria-label="New folder" title="New folder" onclick={() => onfoldercreate(pasteFolder)}>

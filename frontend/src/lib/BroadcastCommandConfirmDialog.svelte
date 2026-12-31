@@ -41,7 +41,7 @@
         <div><dt>Lines</dt><dd>{lineCount}</dd></div>
       </dl>
       <pre aria-label="Command preview">{preview}</pre>
-      <p class="warning">This sends the text as keyboard input. Make sure each shell is waiting for a fresh command.</p>
+      <p class="warning">Sends keystrokes. Check each shell for a fresh prompt.</p>
     </div>
     <footer>
       <button type="button" onclick={closeWithoutSending}>Cancel</button>

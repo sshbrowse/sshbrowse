@@ -246,7 +246,7 @@
     </div>
 
     {#if activeId === null}
-      <p class="empty-state">Open a terminal to send a command or mirror input.</p>
+      <p class="empty-state">Open a terminal to broadcast.</p>
     {:else if mode === "command"}
       <form class="broadcast-form" onsubmit={(event) => { event.preventDefault(); void submit(); }}>
         <textarea

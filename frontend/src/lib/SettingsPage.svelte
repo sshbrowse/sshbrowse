@@ -256,7 +256,7 @@
           </button>
         {/each}
       </div>
-      <button class="back" type="button" disabled={backupBusy} onclick={onclose}><ArrowLeft size={16} /> Back to workspace</button>
+      <button class="back" type="button" disabled={backupBusy} onclick={onclose}><ArrowLeft size={16} /> Back to sessions</button>
     </nav>
     <div class="settings-main">
       <button class="close" type="button" disabled={backupBusy} aria-label="Close Settings" title="Close Settings" onclick={onclose}><X size={16} /></button>
@@ -411,7 +411,7 @@
                   </div>
                 </div>
                 <div class="setting-row">
-                  <div><strong>Interface scale</strong><span>Panels and controls; excludes terminal text</span></div>
+                  <div><strong>Interface scale</strong><span>Panels and controls only</span></div>
                   <div class="stepper" role="group" aria-label="Interface scale">
                     <button type="button" aria-label="Decrease interface scale" disabled={interfaceScale <= 0.8} onclick={() => oninterfacescalechange(interfaceScale - 0.1)}>−</button>
                     <output aria-live="polite">{Math.round(interfaceScale * 100)}%</output>
@@ -430,7 +430,7 @@
                 <div class="setting-row">
                   <div>
                     <label for="terminal-scrollback-lines"><strong>Scrollback lines</strong></label>
-                    <span id="scrollback-description">History for all terminals. 0 disables; maximum 50,000 lines.</span>
+                    <span id="scrollback-description">0 turns history off. Maximum 50,000.</span>
                   </div>
                   <form class="number-control" onsubmit={applyScrollback}>
                     <input
@@ -451,7 +451,7 @@
                   <button class="switch" type="button" role="switch" aria-label="Copy selection automatically" aria-checked={copyOnSelection} onclick={() => oncopyselectionchange(!copyOnSelection)}><span></span></button>
                 </div>
                 <div class="setting-row">
-                  <div><strong>Right-click to paste</strong><span>Shift + right-click opens the context menu</span></div>
+                  <div><strong>Right-click to paste</strong><span>Shift + right-click for the menu</span></div>
                   <button class="switch" type="button" role="switch" aria-label="Right-click to paste" aria-checked={rightClickToPaste} onclick={() => onrightclickpastechange(!rightClickToPaste)}><span></span></button>
                 </div>
                 <div class="setting-row">
@@ -523,7 +523,7 @@
             <section aria-labelledby="logging-heading">
               <div class="section-heading">
                 <h2 id="logging-heading">Session logs</h2>
-                <p>Save terminal output as text, up to 100 MiB per log.</p>
+                <p>Text files, up to 100 MiB each.</p>
               </div>
               <div class="setting-group">
                 <div class="setting-row">
@@ -540,11 +540,11 @@
                 <p class="setting-status error" role="alert">{loggingSettingsError}</p>
                 {#if !loggingSettingsReady}
                   <div class="logging-settings-actions">
-                    <button class="update-button" type="button" disabled={loggingSettingsLoading} onclick={onreloadloggingsettings}>Retry loading settings</button>
+                    <button class="update-button" type="button" disabled={loggingSettingsLoading} onclick={onreloadloggingsettings}>Retry</button>
                   </div>
                 {/if}
               {:else if loggingSettingsLoading}
-                <p class="setting-status" role="status">Loading logging settings…</p>
+                <p class="setting-status" role="status">Loading…</p>
               {:else if loggingSettingsStatus}
                 <p class="setting-status" role="status">{loggingSettingsStatus}</p>
               {/if}

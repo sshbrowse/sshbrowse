@@ -14,6 +14,7 @@ const (
 	EventMenuWorkspaces          = "menu:workspaces"
 	EventMenuStartRecording      = "menu:startRecording"
 	EventMenuStopRecording       = "menu:stopRecording"
+	EventMenuCloneSession        = "menu:cloneSession"
 	EventMenuDetachSession       = "menu:detachSession"
 	EventMenuCloseSession        = "menu:closeSession"
 	EventMenuCloseTab            = "menu:closeTab"
@@ -38,6 +39,7 @@ const (
 	EventMenuConnectionNewFolder = "menu:connectionNewFolder"
 	EventMenuNewSFTP             = "menu:newSFTP"
 	EventMenuConnectionSFTP      = "menu:connectionSFTP"
+	EventMenuFolderOpenTiled     = "menu:folderOpenTiled"
 	EventMenuFolderOpen          = "menu:folderOpen"
 	EventMenuFolderNewConnection = "menu:folderNewConnection"
 	EventMenuFolderCreate        = "menu:folderCreate"
@@ -111,7 +113,7 @@ func buildNativeMenu(wailsApp *application.App, checkForUpdates func()) *applica
 		wailsApp.Event.Emit(EventMenuImportSSHConfig)
 	})
 	shell.AddSeparator()
-	shell.Add("Workspaces…").OnClick(func(*application.Context) {
+	shell.Add("Saved layouts…").OnClick(func(*application.Context) {
 		wailsApp.Event.Emit(EventMenuWorkspaces)
 	})
 	shell.AddSeparator()
@@ -208,7 +210,7 @@ func registerContextMenus(wailsApp *application.App) {
 	wailsApp.ContextMenu.Add("terminal", terminalMenu)
 
 	for _, kind := range []string{"tab", "tile"} {
-		for _, loggingAction := range []string{"start", "stop", "idle"} {
+		for _, loggingAction := range []string{"start", "stop", "idle", "inactive"} {
 			menu := wailsApp.ContextMenu.New()
 			switch loggingAction {
 			case "start":
@@ -221,6 +223,11 @@ func registerContextMenus(wailsApp *application.App) {
 					wailsApp.Event.Emit(EventMenuStopRecording, context.ContextMenuData())
 				})
 				menu.AddSeparator()
+			}
+			if loggingAction != "inactive" {
+				menu.Add("Clone session").OnClick(func(context *application.Context) {
+					wailsApp.Event.Emit(EventMenuCloneSession, context.ContextMenuData())
+				})
 			}
 			if kind == "tile" {
 				menu.Add("Move to own tab").OnClick(func(context *application.Context) {

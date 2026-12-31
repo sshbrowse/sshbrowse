@@ -94,7 +94,7 @@ func (s *Store) Load() State {
 	state := State{Workspaces: []Workspace{}}
 	file, err := s.readWorkspaceFile()
 	if err != nil {
-		state.Warning = "Saved workspaces could not be loaded; the file was left unchanged."
+		state.Warning = "Could not load saved layouts. The file was left unchanged."
 	} else {
 		state.Workspaces = file.Workspaces
 	}
@@ -121,10 +121,10 @@ func (s *Store) Save(name string, layout Layout) (Workspace, error) {
 			return err
 		}
 		if len(file.Workspaces) >= maxWorkspaces {
-			return fmt.Errorf("no more than %d workspaces can be saved", maxWorkspaces)
+			return fmt.Errorf("no more than %d layouts can be saved", maxWorkspaces)
 		}
 		if workspaceNameExists(file.Workspaces, name, "") {
-			return fmt.Errorf("workspace %q already exists", name)
+			return fmt.Errorf("layout %q already exists", name)
 		}
 		id, err := newID()
 		if err != nil {
@@ -144,7 +144,7 @@ func (s *Store) Rename(id, name string) (Workspace, error) {
 		return Workspace{}, err
 	}
 	if !validWorkspaceID(id) {
-		return Workspace{}, errors.New("workspace ID is invalid")
+		return Workspace{}, errors.New("layout ID is invalid")
 	}
 
 	s.mu.Lock()
@@ -157,10 +157,10 @@ func (s *Store) Rename(id, name string) (Workspace, error) {
 		}
 		index := findWorkspace(file.Workspaces, id)
 		if index < 0 {
-			return fmt.Errorf("workspace %q not found", id)
+			return fmt.Errorf("layout %q not found", id)
 		}
 		if workspaceNameExists(file.Workspaces, name, id) {
-			return fmt.Errorf("workspace %q already exists", name)
+			return fmt.Errorf("layout %q already exists", name)
 		}
 		file.Workspaces[index].Name = name
 		if err := s.writeWorkspaceFile(file); err != nil {
@@ -175,7 +175,7 @@ func (s *Store) Rename(id, name string) (Workspace, error) {
 // Delete removes a named workspace by stable ID.
 func (s *Store) Delete(id string) error {
 	if !validWorkspaceID(id) {
-		return errors.New("workspace ID is invalid")
+		return errors.New("layout ID is invalid")
 	}
 
 	s.mu.Lock()
@@ -187,7 +187,7 @@ func (s *Store) Delete(id string) error {
 		}
 		index := findWorkspace(file.Workspaces, id)
 		if index < 0 {
-			return fmt.Errorf("workspace %q not found", id)
+			return fmt.Errorf("layout %q not found", id)
 		}
 		file.Workspaces = append(file.Workspaces[:index], file.Workspaces[index+1:]...)
 		return s.writeWorkspaceFile(file)
@@ -213,7 +213,7 @@ func (s *Store) writeWorkspaceFile(file workspaceFile) error {
 	}
 	data = append(data, '\n')
 	if len(data) > maxFileBytes {
-		return fmt.Errorf("serialized saved workspaces exceed the %d MiB size limit", maxFileBytes/(1024*1024))
+		return fmt.Errorf("serialized saved layouts exceed the %d MiB size limit", maxFileBytes/(1024*1024))
 	}
 	if err := os.MkdirAll(filepath.Dir(s.workspacePath), 0o700); err != nil {
 		return err
@@ -228,20 +228,20 @@ func readWorkspaceFile(path string) (workspaceFile, error) {
 	}
 	var file workspaceFile
 	if err := decodeStrict(data, &file); err != nil {
-		return workspaceFile{}, errors.New("saved workspace file contains malformed JSON or unsupported fields")
+		return workspaceFile{}, errors.New("saved layout file contains malformed JSON or unsupported fields")
 	}
 	if file.Version != fileVersion {
 		return workspaceFile{}, fmt.Errorf("%s has unsupported version %d", path, file.Version)
 	}
 	if file.Workspaces == nil {
-		return workspaceFile{}, fmt.Errorf("%s has no workspace list", path)
+		return workspaceFile{}, fmt.Errorf("%s has no layout list", path)
 	}
 	if len(file.Workspaces) > maxWorkspaces {
-		return workspaceFile{}, fmt.Errorf("%s contains more than %d workspaces", path, maxWorkspaces)
+		return workspaceFile{}, fmt.Errorf("%s contains more than %d layouts", path, maxWorkspaces)
 	}
 	var fields workspaceFields
 	if err := json.Unmarshal(data, &fields); err != nil || len(fields.Workspaces) != len(file.Workspaces) {
-		return workspaceFile{}, errors.New("saved workspace file has missing required fields")
+		return workspaceFile{}, errors.New("saved layout file has missing required fields")
 	}
 	seenIDs := make(map[string]bool, len(file.Workspaces))
 	seenNames := make(map[string]bool, len(file.Workspaces))
@@ -249,40 +249,40 @@ func readWorkspaceFile(path string) (workspaceFile, error) {
 		workspace := &file.Workspaces[i]
 		layoutFields := &fields.Workspaces[i].Layout
 		if layoutFields.ActiveTab == nil || layoutFields.Tabs == nil || len(layoutFields.Tabs) != len(workspace.Layout.Tabs) {
-			return workspaceFile{}, fmt.Errorf("workspace %d has missing layout fields", i)
+			return workspaceFile{}, fmt.Errorf("layout %d has missing layout fields", i)
 		}
 		if !validWorkspaceID(workspace.ID) {
-			return workspaceFile{}, fmt.Errorf("workspace %d has an invalid ID", i)
+			return workspaceFile{}, fmt.Errorf("layout %d has an invalid ID", i)
 		}
 		if seenIDs[workspace.ID] {
-			return workspaceFile{}, errors.New("saved workspace IDs are duplicated")
+			return workspaceFile{}, errors.New("saved layout IDs are duplicated")
 		}
 		seenIDs[workspace.ID] = true
 		name, err := normalizeName(workspace.Name)
 		if err != nil || name != workspace.Name {
-			return workspaceFile{}, fmt.Errorf("workspace %d has an invalid name", i)
+			return workspaceFile{}, fmt.Errorf("layout %d has an invalid name", i)
 		}
 		nameKey := strings.ToLower(name)
 		if seenNames[nameKey] {
-			return workspaceFile{}, errors.New("saved workspace names are duplicated")
+			return workspaceFile{}, errors.New("saved layout names are duplicated")
 		}
 		seenNames[nameKey] = true
 		for j := range workspace.Layout.Tabs {
 			tabFields := &layoutFields.Tabs[j]
 			tab := &workspace.Layout.Tabs[j]
 			if tabFields.SelectedPane == nil || tabFields.Panes == nil || len(tabFields.Panes) != len(tab.Panes) {
-				return workspaceFile{}, fmt.Errorf("workspace %d has missing tab fields", i)
+				return workspaceFile{}, fmt.Errorf("layout %d has missing tab fields", i)
 			}
 			for k := range tab.Panes {
 				connectionID := tabFields.Panes[k].ConnectionID
 				if len(connectionID) > 0 && bytes.Equal(bytes.TrimSpace(connectionID), []byte("null")) {
-					return workspaceFile{}, fmt.Errorf("workspace %d has a null connection ID", i)
+					return workspaceFile{}, fmt.Errorf("layout %d has a null connection ID", i)
 				}
 			}
 		}
 		layout, err := normalizeLayout(workspace.Layout)
 		if err != nil {
-			return workspaceFile{}, fmt.Errorf("workspace %d has an invalid layout: %w", i, err)
+			return workspaceFile{}, fmt.Errorf("invalid layout %d: %w", i, err)
 		}
 		workspace.Layout = layout
 	}
@@ -350,16 +350,16 @@ func decodeStrict(data []byte, target any) error {
 func normalizeName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", errors.New("workspace name is required")
+		return "", errors.New("layout name is required")
 	}
 	if !utf8.ValidString(name) {
-		return "", errors.New("workspace name must be valid UTF-8")
+		return "", errors.New("layout name must be valid UTF-8")
 	}
 	if utf8.RuneCountInString(name) > maxNameRunes || len(name) > maxNameBytes {
-		return "", fmt.Errorf("workspace name must be at most %d characters and %d bytes", maxNameRunes, maxNameBytes)
+		return "", fmt.Errorf("layout name must be at most %d characters and %d bytes", maxNameRunes, maxNameBytes)
 	}
 	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return "", errors.New("workspace name cannot contain control characters")
+		return "", errors.New("layout name cannot contain control characters")
 	}
 	return name, nil
 }

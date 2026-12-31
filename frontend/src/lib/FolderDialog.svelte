@@ -69,7 +69,7 @@
         <!-- svelte-ignore a11y_autofocus -- a modal dialog is the one place autofocus is right -->
         <input id="folder-name" bind:value={name} required autofocus spellcheck="false" autocomplete="off" />
       </label>
-      <p class="hint">Use / to create nested folders in one step.</p>
+      <p class="hint">Use / for subfolders.</p>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
     </div>
     <footer>

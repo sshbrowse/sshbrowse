@@ -78,7 +78,7 @@ export function appendWorkspace(
   nextSessionId: number,
 ): WorkspaceState<RestoredSession> & { nextTabId: number; nextSessionId: number } {
   if (current.tabs.length + layout.tabs.length > maximumTabs) {
-    throw new Error(`Opening this workspace would exceed the limit of ${maximumTabs} tabs. Close tabs first.`);
+    throw new Error(`Opening this layout would exceed the limit of ${maximumTabs} tabs. Close tabs first.`);
   }
   const byId = new Map(connections.map((connection) => [connection.id, connection]));
   const sessions = [...current.sessions];

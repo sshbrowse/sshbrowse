@@ -36,6 +36,7 @@ var sidebarMenuItems = map[string][]sidebarMenuItem{
 	},
 	"saved-folder": {
 		{"Connect all", EventMenuFolderOpen},
+		{"Connect in new tiled tab", EventMenuFolderOpenTiled},
 		{},
 		{"New connection…", EventMenuFolderNewConnection},
 		{"New Subfolder…", EventMenuFolderCreate},
