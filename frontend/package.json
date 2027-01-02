@@ -12,7 +12,7 @@
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
-    "@lucide/svelte": "1.96.0",
+    "@lucide/svelte": "1.97.0",
     "@wailsio/runtime": "3.2.0",
     "@xterm/addon-fit": "0.12.0-beta.336",
     "@xterm/addon-search": "0.17.0-beta.334",
