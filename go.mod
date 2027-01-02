@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/adrg/xdg v0.5.3
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25
 	github.com/rivo/uniseg v0.4.7
 	github.com/wailsapp/wails/v3 v3.2.0
 	golang.org/x/sys v0.51.0
